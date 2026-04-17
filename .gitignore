@@ -45,3 +45,23 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Xcode
+#
+# gitignore contributors: remember to update Global/Xcode.gitignore, Objective-C.gitignore & Swift.gitignore
+
+## Build results
+build/
+DerivedData/
+
+## Project settings
+xcuserdata/
+
+## Any custom per-user settings
+*.xcscheme
+*.xccheckout
+*.xcscmblueprint
+
+## Gemini / Antigravity
+.gemini/
+/Users/arakirley/.gemini/
