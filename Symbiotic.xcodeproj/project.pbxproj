@@ -17,6 +17,9 @@
 		A7528441CCBFF11FF8EBC00E /* CreatureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E097209EA2088D21CD024474 /* CreatureView.swift */; };
 		8E0000000000000000000002 /* HabitatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0000000000000000000001 /* HabitatView.swift */; };
 		8E0000000000000000000004 /* SceneHabitatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0000000000000000000003 /* SceneHabitatView.swift */; };
+		8E0100000000000000000002 /* RealityHabitatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0100000000000000000001 /* RealityHabitatView.swift */; };
+		8E0100000000000000000004 /* RealitySceneManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0100000000000000000003 /* RealitySceneManager.swift */; };
+		8E0100000000000000000006 /* GardenBiomes.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 8E0100000000000000000005 /* GardenBiomes.usdz */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -31,6 +34,9 @@
 		ED36FE61C67AA2B9781E1CDB /* BreedingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BreedingView.swift; sourceTree = "<group>"; };
 		8E0000000000000000000001 /* HabitatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HabitatView.swift; sourceTree = "<group>"; };
 		8E0000000000000000000003 /* SceneHabitatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneHabitatView.swift; sourceTree = "<group>"; };
+		8E0100000000000000000001 /* RealityHabitatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealityHabitatView.swift; sourceTree = "<group>"; };
+		8E0100000000000000000003 /* RealitySceneManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealitySceneManager.swift; sourceTree = "<group>"; };
+		8E0100000000000000000005 /* GardenBiomes.usdz */ = {isa = PBXFileReference; lastKnownFileType = file.usdz; path = GardenBiomes.usdz; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -64,6 +70,7 @@
 				ED36FE61C67AA2B9781E1CDB /* BreedingView.swift */,
 				8E0000000000000000000001 /* HabitatView.swift */,
 				8E0000000000000000000003 /* SceneHabitatView.swift */,
+				8E0100000000000000000001 /* RealityHabitatView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -80,6 +87,7 @@
 			isa = PBXGroup;
 			children = (
 				C417AA9B19AE403346037618 /* Creature.swift */,
+				8E0100000000000000000003 /* RealitySceneManager.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -89,6 +97,7 @@
 			children = (
 				C8036417D2978CBF31497313 /* AppColors.swift */,
 				3253E6B18C5DB2EC39D19EB5 /* Assets.xcassets */,
+				8E0100000000000000000005 /* GardenBiomes.usdz */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -159,6 +168,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				3253E6B28C5DB2EC39D19EB5 /* Assets.xcassets in Resources */,
+				8E0100000000000000000006 /* GardenBiomes.usdz in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -178,6 +188,8 @@
 				A7528441CCBFF11FF8EBC00E /* CreatureView.swift in Sources */,
 				8E0000000000000000000002 /* HabitatView.swift in Sources */,
 				8E0000000000000000000004 /* SceneHabitatView.swift in Sources */,
+				8E0100000000000000000002 /* RealityHabitatView.swift in Sources */,
+				8E0100000000000000000004 /* RealitySceneManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

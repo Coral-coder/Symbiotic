@@ -5,6 +5,7 @@ struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
     @Query private var creatures: [Creature]
     
+    @StateObject private var realityManager = RealitySceneManager()
     @State private var activeCreatureIndex = 0
     
     private var activeCreature: Creature? {
@@ -16,9 +17,15 @@ struct HomeView: View {
         NavigationStack {
             ZStack {
                 if let creature = activeCreature {
-                    // True 3D SceneKit Habitat
-                    SceneHabitatView(creature: creature)
+                    // High-Fidelity RealityKit Habitat
+                    RealityHabitatView(manager: realityManager)
                         .ignoresSafeArea()
+                        .onAppear {
+                            realityManager.addCreature(color: UIColor(creature.color))
+                        }
+                        .onChange(of: creature.color) { _, newColor in
+                            realityManager.addCreature(color: UIColor(newColor))
+                        }
                     
                     VStack {
                         HStack {
