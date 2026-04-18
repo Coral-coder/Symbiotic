@@ -208,6 +208,8 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Symbiotic;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Bubbles needs to hear you to respond!";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Bubbles uses speech recognition to understand your words.";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -234,6 +236,8 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Symbiotic;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Bubbles needs to hear you to respond!";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Bubbles uses speech recognition to understand your words.";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

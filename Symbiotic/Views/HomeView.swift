@@ -6,7 +6,13 @@ struct HomeView: View {
     @Query private var creatures: [Creature]
     
     @StateObject private var realityManager = RealitySceneManager()
+    @StateObject private var speechManager = SpeechManager()
     @State private var activeCreatureIndex = 0
+    @State private var isHudExpanded = false
+    @Environment(\.scenePhase) private var scenePhase
+    
+    // Timer for real-time age/points UI updates
+    let uiTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     
     private var activeCreature: Creature? {
         guard !creatures.isEmpty else { return nil }
@@ -21,72 +27,190 @@ struct HomeView: View {
                     RealityHabitatView(manager: realityManager)
                         .ignoresSafeArea()
                         .onAppear {
-                            realityManager.addCreature(color: UIColor(creature.color))
+                            realityManager.addCreature(creature)
+                            realityManager.currentNeeds = (creature.hunger, creature.energy, creature.happiness)
                         }
-                        .onChange(of: creature.color) { _, newColor in
-                            realityManager.addCreature(color: UIColor(newColor))
+                        .onChange(of: [Float(creature.hue), Float(creature.hunger), Float(creature.energy), Float(creature.happiness)] as [Float]) { _, _ in
+                            // Sync changes to simulation
+                            realityManager.currentNeeds = (creature.hunger, creature.energy, creature.happiness)
                         }
                     
                     VStack {
-                        HStack {
-                            Spacer()
-                            NavigationLink(destination: CollectionView()) {
-                                Image(systemName: "square.grid.2x2.fill")
-                                    .foregroundStyle(.black.opacity(0.6))
-                                    .padding(10)
+                        VStack(spacing: 8) {
+                            HStack {
+                                Button(action: {
+                                    withAnimation(.spring) {
+                                        realityManager.cameraMode = (realityManager.cameraMode == .follow) ? .freeform : .follow
+                                    }
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                }) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: realityManager.cameraMode == .follow ? "video.fill" : "video.slash.fill")
+                                        Text(realityManager.cameraMode == .follow ? "Camera: Follow" : "Camera: Free")
+                                            .font(.system(.caption, design: .rounded, weight: .bold))
+                                    }
+                                    .foregroundStyle(.black.opacity(0.7))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
                                     .background(.white.opacity(0.8))
-                                    .clipShape(Circle())
+                                    .clipShape(Capsule())
+                                    .shadow(color: .black.opacity(0.1), radius: 5)
+                                }
+                                .padding(.leading)
+                                
+                                Spacer()
+                                
+                                // GAME STATS HEADER
+                                HStack(spacing: 12) {
+                                    GameValuePlate(icon: "star.fill", value: "\(creature.points)", color: .orange)
+                                    GameValuePlate(icon: "hourglass", value: formatTime(creature.timeAlive), color: .purple)
+                                }
+                                
+                                Spacer()
+                                
+                                NavigationLink(destination: CollectionView()) {
+                                    Image(systemName: "square.grid.2x2.fill")
+                                        .foregroundStyle(.black.opacity(0.6))
+                                        .padding(10)
+                                        .background(.white.opacity(0.8))
+                                        .clipShape(Circle())
+                                        .shadow(color: .black.opacity(0.1), radius: 5)
+                                }
+                                .padding()
                             }
-                            .padding()
                         }
                         
                         Spacer()
                         
-                        // Stat Card (Floating at the bottom)
-                        VStack(spacing: 20) {
-                            HStack {
-                                Text(creature.name)
-                                    .font(.system(.title, design: .rounded, weight: .bold))
-                                Spacer()
-                            }
-                            
-                            VStack(spacing: 12) {
-                                StatBar(label: "Hunger", value: creature.hunger, color: AppColors.pastelPink)
-                                StatBar(label: "Energy", value: creature.energy, color: AppColors.pastelBlue)
-                                StatBar(label: "Mood", value: creature.happiness, color: AppColors.pastelGreen)
-                            }
-                            
-                            HStack(spacing: 24) {
-                                ActionButton(icon: "fork.knife", color: AppColors.pastelPink) {
-                                    withAnimation { creature.feed() }
-                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        ZStack(alignment: .bottomTrailing) {
+                            if isHudExpanded {
+                                // Stat Card (Floating at the bottom)
+                                VStack(spacing: 20) {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(creature.name)
+                                                .font(.system(.title, design: .rounded, weight: .bold))
+                                            Text("“\(creature.currentThought ?? " Thinking...")”")
+                                                .font(.system(.caption, design: .rounded, weight: .medium))
+                                                .italic()
+                                                .foregroundStyle(.black.opacity(0.6))
+                                        }
+                                        Spacer()
+                                        
+                                        // Specific Close Button for the Card
+                                        Button {
+                                            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                                                isHudExpanded = false
+                                            }
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.title2)
+                                                .foregroundStyle(.black.opacity(0.3))
+                                        }
+                                    }
+                                    
+                                    VStack(spacing: 12) {
+                                        StatBar(label: "Hunger", value: realityManager.currentNeeds.hunger, color: AppColors.pastelPink)
+                                        StatBar(label: "Energy", value: realityManager.currentNeeds.energy, color: AppColors.pastelBlue)
+                                        StatBar(label: "Mood", value: realityManager.currentNeeds.happiness, color: AppColors.pastelGreen)
+                                    }
+                                    
+                                    HStack(spacing: 24) {
+                                        ActionButton(icon: "fork.knife", color: AppColors.pastelPink) {
+                                            withAnimation { creature.feed() }
+                                            realityManager.spawnFoodPellet()
+                                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                        }
+                                        ActionButton(icon: "tennisball.fill", color: AppColors.pastelBlue) {
+                                            creature.play()
+                                            realityManager.spawnBeachBall(overHead: true)
+                                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                        }
+                                        ActionButton(icon: "moon.fill", color: AppColors.pastelBlue) {
+                                            withAnimation { creature.rest() }
+                                            realityManager.commandSleep()
+                                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                        }
+                                        
+                                        // NEW: Microphone Button
+                                        ActionButton(icon: speechManager.isListening ? "mic.fill" : "mic", color: speechManager.isListening ? .red : .purple) {
+                                            if speechManager.isListening {
+                                                speechManager.stopListening()
+                                                // Trigger response when manual stop
+                                                if !speechManager.transcript.isEmpty {
+                                                    realityManager.processSpeech(speechManager.transcript)
+                                                }
+                                            } else {
+                                                speechManager.startListening()
+                                            }
+                                            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                                        }
+                                        .overlay {
+                                            if speechManager.isListening {
+                                                Circle()
+                                                    .stroke(.red.opacity(0.5), lineWidth: 4)
+                                                    .scaleEffect(1.2)
+                                                    .opacity(0.5)
+                                                    .animation(.easeInOut(duration: 1).repeatForever(autoreverses: true), value: speechManager.isListening)
+                                            }
+                                        }
+                                    }
+                                    .padding(.top, 8)
                                 }
-                                ActionButton(icon: "play.fill", color: AppColors.pastelGreen) {
-                                    withAnimation { creature.play() }
-                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                .padding(24)
+                                .background(
+                                    ZStack {
+                                        Color.white.opacity(0.4)
+                                        Color.white.opacity(0.1).background(.ultraThinMaterial)
+                                    }
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 35))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 35)
+                                        .stroke(.white.opacity(0.5), lineWidth: 1.5)
+                                )
+                                .shadow(color: .black.opacity(0.08), radius: 20, x: 0, y: 10)
+                                .padding(20)
+                                .transition(.asymmetric(
+                                    insertion: .move(edge: .bottom).combined(with: .opacity),
+                                    removal: .move(edge: .bottom).combined(with: .opacity)
+                                ))
+                            } else {
+                                // Minimalist Toggle Button (Visible when collapsed)
+                                Button {
+                                    withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) {
+                                        isHudExpanded = true
+                                    }
+                                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                                } label: {
+                                    Image(systemName: "hand.tap.fill")
+                                        .font(.title2)
+                                        .foregroundStyle(.white)
+                                        .padding(18)
+                                        .background(.black.opacity(0.3))
+                                        .background(.ultraThinMaterial)
+                                        .clipShape(Circle())
+                                        .overlay(Circle().stroke(.white.opacity(0.3), lineWidth: 1))
+                                        .shadow(color: .black.opacity(0.2), radius: 10)
                                 }
-                                ActionButton(icon: "moon.fill", color: AppColors.pastelBlue) {
-                                    withAnimation { creature.rest() }
-                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                }
+                                .padding(30)
+                                .transition(.scale.combined(with: .opacity))
                             }
-                            .padding(.top, 8)
                         }
-                        .padding(24)
-                        .background(
-                            ZStack {
-                                Color.white.opacity(0.4)
-                                Color.white.opacity(0.1).background(.ultraThinMaterial)
-                            }
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 35))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 35)
-                                .stroke(.white.opacity(0.5), lineWidth: 1.5)
-                        )
-                        .shadow(color: .black.opacity(0.08), radius: 20, x: 0, y: 10)
-                        .padding(20)
-                        .offset(y: 10)
+                    }
+                    
+                    // TRANSCRIPT OVERLAY
+                    if speechManager.isListening && !speechManager.transcript.isEmpty {
+                        VStack {
+                            Text(speechManager.transcript)
+                                .font(.system(.headline, design: .rounded))
+                                .padding()
+                                .background(.ultraThinMaterial)
+                                .clipShape(RoundedRectangle(cornerRadius: 15))
+                                .shadow(radius: 5)
+                                .padding(.top, 100)
+                            Spacer()
+                        }
                     }
                 } else {
                     EmptyHomeView {
@@ -97,6 +221,68 @@ struct HomeView: View {
             }
         }
         .tint(.black)
+        .onAppear {
+            NotificationService.shared.requestPermissions()
+        }
+        .onReceive(uiTimer) { _ in
+            // Force redraw of game stats every second
+        }
+        .onChange(of: scenePhase) { _, oldPhase in
+            guard let creature = activeCreature else { return }
+            
+            if scenePhase == .background {
+                // SAVE & SCHEDULE
+                creature.hunger = realityManager.currentNeeds.hunger
+                creature.energy = realityManager.currentNeeds.energy
+                creature.happiness = realityManager.currentNeeds.happiness
+                creature.lastUpdated = .now
+                
+                NotificationService.shared.scheduleReminders(for: creature)
+            } else if scenePhase == .active {
+                // LOAD & SIMULATE
+                creature.applyBackgroundDecay()
+                realityManager.currentNeeds = (creature.hunger, creature.energy, creature.happiness)
+                
+                NotificationService.shared.cancelAllNotifications()
+            }
+        }
+        .onChange(of: speechManager.isListening) { _, isListening in
+            // Auto-trigger speech processing when listening naturally stops (timer or silence)
+            if !isListening && !speechManager.transcript.isEmpty {
+                realityManager.processSpeech(speechManager.transcript)
+            }
+        }
+    }
+    
+    private func formatTime(_ interval: TimeInterval) -> String {
+        let hours = Int(interval) / 3600
+        let minutes = Int(interval) / 60 % 60
+        if hours > 0 {
+            return "\(hours)h \(minutes)m"
+        } else {
+            return "\(minutes)m"
+        }
+    }
+}
+
+struct GameValuePlate: View {
+    let icon: String
+    let value: String
+    let color: Color
+    
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .foregroundStyle(color)
+            Text(value)
+                .font(.system(.caption, design: .rounded, weight: .bold))
+                .monospacedDigit()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.white.opacity(0.8))
+        .clipShape(Capsule())
+        .shadow(color: .black.opacity(0.05), radius: 3)
     }
 }
 
@@ -149,7 +335,7 @@ struct EmptyHomeView: View {
     
     var body: some View {
         VStack(spacing: 20) {
-            Image(systemName: "egg.fill")
+            Image(systemName: "leaf.fill")
                 .font(.system(size: 80))
                 .foregroundStyle(AppColors.pastelPink)
             Text("No creatures yet!")
