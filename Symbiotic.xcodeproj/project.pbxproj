@@ -9,17 +9,16 @@
 /* Begin PBXBuildFile section */
 		3253E6B28C5DB2EC39D19EB5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3253E6B18C5DB2EC39D19EB5 /* Assets.xcassets */; };
 		70CF0B3F49523EEB862362F7 /* Creature.swift in Sources */ = {isa = PBXBuildFile; fileRef = C417AA9B19AE403346037618 /* Creature.swift */; };
-		8ED75667E72636AA9BDCBCF0 /* SymbioticApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F135AA9D0FED8D309BDC278 /* SymbioticApp.swift */; };
-		8F5B5347D8BAE3ADB68EAD36 /* AppColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8036417D2978CBF31497313 /* AppColors.swift */; };
-		92D6344BA30A7CE064D3AADC /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 207CAC93835B148A16F0B601 /* HomeView.swift */; };
-		9FFBCA26D75593117C376EBE /* CollectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD1628028BC1F05FEB640FCF /* CollectionView.swift */; };
-		A5134751744B38BAAC880BC6 /* BreedingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED36FE61C67AA2B9781E1CDB /* BreedingView.swift */; };
-		A7528441CCBFF11FF8EBC00E /* CreatureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E097209EA2088D21CD024474 /* CreatureView.swift */; };
-		8E0000000000000000000002 /* HabitatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0000000000000000000001 /* HabitatView.swift */; };
-		8E0000000000000000000004 /* SceneHabitatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0000000000000000000003 /* SceneHabitatView.swift */; };
 		8E0100000000000000000002 /* RealityHabitatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0100000000000000000001 /* RealityHabitatView.swift */; };
 		8E0100000000000000000004 /* RealitySceneManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0100000000000000000003 /* RealitySceneManager.swift */; };
 		8E0100000000000000000006 /* GardenBiomes.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 8E0100000000000000000005 /* GardenBiomes.usdz */; };
+		8ED75667E72636AA9BDCBCF0 /* SymbioticApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F135AA9D0FED8D309BDC278 /* SymbioticApp.swift */; };
+		8F5B5347D8BAE3ADB68EAD36 /* AppColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8036417D2978CBF31497313 /* AppColors.swift */; };
+		92D6344BA30A7CE064D3AADC /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 207CAC93835B148A16F0B601 /* HomeView.swift */; };
+		8E0200000000000000000002 /* NewsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0200000000000000000001 /* NewsService.swift */; };
+		8E0200000000000000000004 /* HapticManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0200000000000000000003 /* HapticManager.swift */; };
+		8E0200000000000000000006 /* EnvironmentProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0200000000000000000005 /* EnvironmentProfile.swift */; };
+		8E0200000000000000000008 /* BluetoothManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0200000000000000000007 /* BluetoothManager.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -27,16 +26,15 @@
 		207CAC93835B148A16F0B601 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		3253E6B18C5DB2EC39D19EB5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		5218BFCA16E0FB63E9B92555 /* Symbiotic.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Symbiotic.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		BD1628028BC1F05FEB640FCF /* CollectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CollectionView.swift; sourceTree = "<group>"; };
-		C417AA9B19AE403346037618 /* Creature.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Creature.swift; sourceTree = "<group>"; };
-		C8036417D2978CBF31497313 /* AppColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppColors.swift; sourceTree = "<group>"; };
-		E097209EA2088D21CD024474 /* CreatureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatureView.swift; sourceTree = "<group>"; };
-		ED36FE61C67AA2B9781E1CDB /* BreedingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BreedingView.swift; sourceTree = "<group>"; };
-		8E0000000000000000000001 /* HabitatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HabitatView.swift; sourceTree = "<group>"; };
-		8E0000000000000000000003 /* SceneHabitatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneHabitatView.swift; sourceTree = "<group>"; };
 		8E0100000000000000000001 /* RealityHabitatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealityHabitatView.swift; sourceTree = "<group>"; };
 		8E0100000000000000000003 /* RealitySceneManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealitySceneManager.swift; sourceTree = "<group>"; };
 		8E0100000000000000000005 /* GardenBiomes.usdz */ = {isa = PBXFileReference; lastKnownFileType = file.usdz; path = GardenBiomes.usdz; sourceTree = "<group>"; };
+		C417AA9B19AE403346037618 /* Creature.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Creature.swift; sourceTree = "<group>"; };
+		C8036417D2978CBF31497313 /* AppColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppColors.swift; sourceTree = "<group>"; };
+		8E0200000000000000000001 /* NewsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewsService.swift; sourceTree = "<group>"; };
+		8E0200000000000000000003 /* HapticManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticManager.swift; sourceTree = "<group>"; };
+		8E0200000000000000000005 /* EnvironmentProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvironmentProfile.swift; sourceTree = "<group>"; };
+		8E0200000000000000000007 /* BluetoothManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothManager.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -57,6 +55,7 @@
 				C151F0E0D13C0F3EB94A1D76 /* Models */,
 				76FED4DC574550FC6E32A530 /* Views */,
 				F9219B53FCCBB8B0321167A8 /* Resources */,
+				8E0200000000000000000100 /* Services */,
 			);
 			path = Symbiotic;
 			sourceTree = "<group>";
@@ -64,12 +63,7 @@
 		76FED4DC574550FC6E32A530 /* Views */ = {
 			isa = PBXGroup;
 			children = (
-				E097209EA2088D21CD024474 /* CreatureView.swift */,
 				207CAC93835B148A16F0B601 /* HomeView.swift */,
-				BD1628028BC1F05FEB640FCF /* CollectionView.swift */,
-				ED36FE61C67AA2B9781E1CDB /* BreedingView.swift */,
-				8E0000000000000000000001 /* HabitatView.swift */,
-				8E0000000000000000000003 /* SceneHabitatView.swift */,
 				8E0100000000000000000001 /* RealityHabitatView.swift */,
 			);
 			path = Views;
@@ -88,6 +82,7 @@
 			children = (
 				C417AA9B19AE403346037618 /* Creature.swift */,
 				8E0100000000000000000003 /* RealitySceneManager.swift */,
+				8E0200000000000000000005 /* EnvironmentProfile.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -100,6 +95,16 @@
 				8E0100000000000000000005 /* GardenBiomes.usdz */,
 			);
 			path = Resources;
+			sourceTree = "<group>";
+		};
+		8E0200000000000000000100 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				8E0200000000000000000001 /* NewsService.swift */,
+				8E0200000000000000000003 /* HapticManager.swift */,
+				8E0200000000000000000007 /* BluetoothManager.swift */,
+			);
+			path = Services;
 			sourceTree = "<group>";
 		};
 		MAIN_GROUP = {
@@ -183,13 +188,12 @@
 				8ED75667E72636AA9BDCBCF0 /* SymbioticApp.swift in Sources */,
 				8F5B5347D8BAE3ADB68EAD36 /* AppColors.swift in Sources */,
 				92D6344BA30A7CE064D3AADC /* HomeView.swift in Sources */,
-				9FFBCA26D75593117C376EBE /* CollectionView.swift in Sources */,
-				A5134751744B38BAAC880BC6 /* BreedingView.swift in Sources */,
-				A7528441CCBFF11FF8EBC00E /* CreatureView.swift in Sources */,
-				8E0000000000000000000002 /* HabitatView.swift in Sources */,
-				8E0000000000000000000004 /* SceneHabitatView.swift in Sources */,
 				8E0100000000000000000002 /* RealityHabitatView.swift in Sources */,
 				8E0100000000000000000004 /* RealitySceneManager.swift in Sources */,
+				8E0200000000000000000002 /* NewsService.swift in Sources */,
+				8E0200000000000000000004 /* HapticManager.swift in Sources */,
+				8E0200000000000000000006 /* EnvironmentProfile.swift in Sources */,
+				8E0200000000000000000008 /* BluetoothManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -202,21 +206,23 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = 9BQDEVHKJZ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Symbiotic;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Bubbles needs to hear you to respond!";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Bubbles uses speech recognition to understand your words.";
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.symbiotic.game;
+				MARKETING_VERSION = 1.1.2;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lightwave.symbiotic;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -230,21 +236,23 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = 9BQDEVHKJZ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Symbiotic;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Bubbles needs to hear you to respond!";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Bubbles uses speech recognition to understand your words.";
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.symbiotic.game;
+				MARKETING_VERSION = 1.1.2;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lightwave.symbiotic;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -302,7 +310,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -356,7 +364,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;

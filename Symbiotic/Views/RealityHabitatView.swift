@@ -53,10 +53,9 @@ struct RealityHabitatView: UIViewRepresentable {
             let rotationX = Float(translation.y) * sensitivity + lastRotationX
             let rotationY = -Float(translation.x) * sensitivity + lastRotationY
             
-            // Clamp vertical: Negative values tilt the camera UP (away from floor).
-            // -pi/2.5 (~ -72°) prevents flipping over too far,
-            // -0.087 (~ -5°) allows dramatic low-angle views while preventing underground clipping.
-            let clampedX = max(-Float.pi / 2.5, min(-0.087, rotationX))
+            // Clamp vertical: Negative values tilt the camera UP.
+            // Allowing tilt all the way to ground level and slightly beyond for low-profile shots.
+            let clampedX = max(-Float.pi / 2.05, min(0.3, rotationX))
             
             // Apply to pivot
             let xQuat = simd_quatf(angle: clampedX, axis: [1, 0, 0])
@@ -73,11 +72,9 @@ struct RealityHabitatView: UIViewRepresentable {
             let scale = Float(gesture.scale)
             let newDistance = lastDistance / scale
             
-            // Zoom limits — minimum distance keeps camera above horizon
-            let clampedDistance = max(5.0, min(25.0, newDistance))
+            // Zoom limits — 1.2m allows Bubbles to fill the frame (Macro Zoom)
+            let clampedDistance = max(1.2, min(25.0, newDistance))
             manager.camera.position.z = clampedDistance
-            // Guarantee the camera arm never sinks below the horizon plane
-            manager.camera.position.y = max(2.5, manager.camera.position.y)
             
             if gesture.state == .ended {
                 lastDistance = clampedDistance
@@ -95,7 +92,7 @@ struct RealityHabitatView: UIViewRepresentable {
             let right = cameraOrientation.act([1, 0, 0])
             let up = cameraOrientation.act([0, 1, 0])
             
-            var delta = (right * -Float(translation.x) * sensitivity) + (up * Float(translation.y) * sensitivity)
+            let delta = (right * -Float(translation.x) * sensitivity) + (up * Float(translation.y) * sensitivity)
             let newPos = lastPivotPosition + delta
             
             // Never drag the pivot below ground level

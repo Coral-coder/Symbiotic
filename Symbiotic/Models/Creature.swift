@@ -7,7 +7,7 @@ enum PatternType: String, Codable, CaseIterable {
 }
 
 enum ShapeType: String, Codable, CaseIterable {
-    case blob, round, star, spiky, ethereal
+    case blob, round, star, spiky, ethereal, cuboid // Added cuboid for legacy data compatibility
 }
 
 enum PersonalityType: String, Codable, CaseIterable {

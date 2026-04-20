@@ -67,16 +67,6 @@ struct HomeView: View {
                                 }
                                 
                                 Spacer()
-                                
-                                NavigationLink(destination: CollectionView()) {
-                                    Image(systemName: "square.grid.2x2.fill")
-                                        .foregroundStyle(.black.opacity(0.6))
-                                        .padding(10)
-                                        .background(.white.opacity(0.8))
-                                        .clipShape(Circle())
-                                        .shadow(color: .black.opacity(0.1), radius: 5)
-                                }
-                                .padding()
                             }
                         }
                         
