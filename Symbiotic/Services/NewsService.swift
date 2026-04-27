@@ -51,14 +51,22 @@ class NewsService: NSObject, XMLParserDelegate {
             // Clean headline (remove " - Source" suffix)
             let cleaned = cleanHeadline(currentTitle)
             if !cleaned.isEmpty {
-                headlines.append(cleaned)
+                let lower = cleaned.lowercased()
+                let badKeywords = ["shoot", "kill", "dead", "death", "murder", "bomb", "war", "crash", "casualty", "attack", "terror", "rape", "assault", "died", "fatal", "blood", "gun"]
+                let isBad = badKeywords.contains(where: { lower.contains($0) })
+                
+                let filterOn = UserDefaults.standard.object(forKey: "filterBadNews") == nil ? true : UserDefaults.standard.bool(forKey: "filterBadNews")
+                
+                if !(isBad && filterOn) {
+                    headlines.append(cleaned)
+                }
             }
         }
     }
     
     private func cleanHeadline(_ raw: String) -> String {
         // News headlines often end with " - The New York Times" etc.
-        // We want Bubbles to sound like he's observing the event, not reading a cite.
+        // We want the creature to sound like they are observing the event, not reading a cite.
         let components = raw.components(separatedBy: " - ")
         if components.count > 1 {
             return components.dropLast().joined(separator: " - ").trimmingCharacters(in: .whitespacesAndNewlines)

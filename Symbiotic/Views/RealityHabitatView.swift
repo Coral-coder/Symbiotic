@@ -28,6 +28,9 @@ struct RealityHabitatView: UIViewRepresentable {
         let pinchGesture = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePinch(_:)))
         arView.addGestureRecognizer(pinchGesture)
         
+        // Initialize PiP
+        PiPManager.shared.setupPiP(with: arView)
+        
         return arView
     }
     
@@ -73,7 +76,7 @@ struct RealityHabitatView: UIViewRepresentable {
             let newDistance = lastDistance / scale
             
             // Zoom limits — 1.2m allows Bubbles to fill the frame (Macro Zoom)
-            let clampedDistance = max(1.2, min(25.0, newDistance))
+            let clampedDistance = max(1.2, min(500.0, newDistance))
             manager.camera.position.z = clampedDistance
             
             if gesture.state == .ended {

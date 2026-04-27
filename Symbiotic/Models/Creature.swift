@@ -17,13 +17,16 @@ enum PersonalityType: String, Codable, CaseIterable {
 @Model
 final class Creature {
     var id: UUID = UUID()
-    var name: String = "Unnamed"
+    var name: String = "My Friend"
     var birthday: Date = Date()
     
     // Genetics
     var hue: Double = 0.0 // 0-360
+    var hue2: Double?
+    var hue3: Double?
     var pattern: PatternType = PatternType.plain
     var shape: ShapeType = ShapeType.blob
+    var interests: [String] = []
     
     // Stats (0.0 to 1.0)
     var hunger: Double = 1.0
@@ -33,7 +36,7 @@ final class Creature {
     // Game State
     var points: Int = 0
     var lastUpdated: Date = Date()
-    
+    var worldSeed: Int = 0    
     // Sentience
     var personality: PersonalityType? = PersonalityType.curious
     var currentThought: String? = "Thinking about the sky..."
@@ -48,21 +51,29 @@ final class Creature {
     var speed: Int = 10
     var vitality: Int = 10
     
-    init(name: String, hue: Double, pattern: PatternType, shape: ShapeType) {
+    init(name: String, hue: Double, hue2: Double? = nil, hue3: Double? = nil, pattern: PatternType, shape: ShapeType, interests: [String] = []) {
         self.name = name
         self.hue = hue
+        self.hue2 = hue2
+        self.hue3 = hue3
         self.pattern = pattern
         self.shape = shape
+        self.interests = interests
         self.personality = PersonalityType.allCases.randomElement()!
+        self.worldSeed = Int.random(in: 1...99999999)
     }
     
     static func random(name: String = "New Friend") -> Creature {
-        return Creature(
+        let newCreature = Creature(
             name: name,
             hue: Double.random(in: 0...360),
+            hue2: Bool.random() ? Double.random(in: 0...360) : nil,
             pattern: PatternType.allCases.randomElement()!,
-            shape: ShapeType.allCases.randomElement()!
+            shape: ShapeType.allCases.randomElement()!,
+            interests: ["Tech", "Nature", "Space"].shuffled().dropLast()
         )
+        newCreature.worldSeed = Int.random(in: 1...99999999)
+        return newCreature
     }
     
     // Care actions
@@ -135,7 +146,7 @@ final class Creature {
         let mixedPattern = Double.random(in: 0...1) < 0.05 ? PatternType.allCases.randomElement()! : (Bool.random() ? p1.pattern : p2.pattern)
         let mixedShape = Double.random(in: 0...1) < 0.05 ? ShapeType.allCases.randomElement()! : (Bool.random() ? p1.shape : p2.shape)
         
-        let offspring = Creature(name: name, hue: mixedHue, pattern: mixedPattern, shape: mixedShape)
+        let offspring = Creature(name: name, hue: mixedHue, pattern: mixedPattern, shape: mixedShape, interests: p1.interests)
         
         // Inherit stats
         offspring.strength = (p1.strength + p2.strength) / 2 + Int.random(in: -1...1)

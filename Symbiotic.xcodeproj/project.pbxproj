@@ -9,16 +9,28 @@
 /* Begin PBXBuildFile section */
 		3253E6B28C5DB2EC39D19EB5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3253E6B18C5DB2EC39D19EB5 /* Assets.xcassets */; };
 		70CF0B3F49523EEB862362F7 /* Creature.swift in Sources */ = {isa = PBXBuildFile; fileRef = C417AA9B19AE403346037618 /* Creature.swift */; };
+		7F1CD62B2F9FA6BB005CC9D6 /* Moon_tears.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 7F1CD6262F9FA6BB005CC9D6 /* Moon_tears.usdz */; };
+		7F1CD62C2F9FA6BB005CC9D6 /* Realistic_grass.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 7F1CD6282F9FA6BB005CC9D6 /* Realistic_grass.usdz */; };
+		7F1CD62D2F9FA6BB005CC9D6 /* Tropical_Plants_Pack_M02P.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 7F1CD62A2F9FA6BB005CC9D6 /* Tropical_Plants_Pack_M02P.usdz */; };
+		7F1CD62E2F9FA6BB005CC9D6 /* Blue_Chrizantemos.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 7F1CD6202F9FA6BB005CC9D6 /* Blue_Chrizantemos.usdz */; };
+		7F1CD62F2F9FA6BB005CC9D6 /* Lily_flowered_maroon_tulip.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 7F1CD6242F9FA6BB005CC9D6 /* Lily_flowered_maroon_tulip.usdz */; };
+		7F1CD6302F9FA6BB005CC9D6 /* Grass_free_download.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 7F1CD6232F9FA6BB005CC9D6 /* Grass_free_download.usdz */; };
+		7F1CD6312F9FA6BB005CC9D6 /* Nettle_-_Low_Poly.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 7F1CD6272F9FA6BB005CC9D6 /* Nettle_-_Low_Poly.usdz */; };
+		7F1CD6322F9FA6BB005CC9D6 /* Eternal_Bloom__Fatima.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 7F1CD6212F9FA6BB005CC9D6 /* Eternal_Bloom__Fatima.usdz */; };
+		7F1CD6332F9FA6BB005CC9D6 /* Lowpoly_fish_pack.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 7F1CD6252F9FA6BB005CC9D6 /* Lowpoly_fish_pack.usdz */; };
+		7F1CD6342F9FA6BB005CC9D6 /* Realtime_Grass.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 7F1CD6292F9FA6BB005CC9D6 /* Realtime_Grass.usdz */; };
+		7F1CD6352F9FA6BB005CC9D6 /* Grass.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 7F1CD6222F9FA6BB005CC9D6 /* Grass.usdz */; };
+		7F1CD6372F9FBB7C005CC9D6 /* Low_Poly_Tree_Scene_Free.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 7F1CD6362F9FBB7C005CC9D6 /* Low_Poly_Tree_Scene_Free.usdz */; };
 		8E0100000000000000000002 /* RealityHabitatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0100000000000000000001 /* RealityHabitatView.swift */; };
 		8E0100000000000000000004 /* RealitySceneManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0100000000000000000003 /* RealitySceneManager.swift */; };
 		8E0100000000000000000006 /* GardenBiomes.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 8E0100000000000000000005 /* GardenBiomes.usdz */; };
-		8ED75667E72636AA9BDCBCF0 /* SymbioticApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F135AA9D0FED8D309BDC278 /* SymbioticApp.swift */; };
-		8F5B5347D8BAE3ADB68EAD36 /* AppColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8036417D2978CBF31497313 /* AppColors.swift */; };
-		92D6344BA30A7CE064D3AADC /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 207CAC93835B148A16F0B601 /* HomeView.swift */; };
 		8E0200000000000000000002 /* NewsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0200000000000000000001 /* NewsService.swift */; };
 		8E0200000000000000000004 /* HapticManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0200000000000000000003 /* HapticManager.swift */; };
 		8E0200000000000000000006 /* EnvironmentProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0200000000000000000005 /* EnvironmentProfile.swift */; };
 		8E0200000000000000000008 /* BluetoothManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0200000000000000000007 /* BluetoothManager.swift */; };
+		8ED75667E72636AA9BDCBCF0 /* SymbioticApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F135AA9D0FED8D309BDC278 /* SymbioticApp.swift */; };
+		8F5B5347D8BAE3ADB68EAD36 /* AppColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8036417D2978CBF31497313 /* AppColors.swift */; };
+		92D6344BA30A7CE064D3AADC /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 207CAC93835B148A16F0B601 /* HomeView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,15 +38,27 @@
 		207CAC93835B148A16F0B601 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		3253E6B18C5DB2EC39D19EB5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		5218BFCA16E0FB63E9B92555 /* Symbiotic.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Symbiotic.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7F1CD6202F9FA6BB005CC9D6 /* Blue_Chrizantemos.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = Blue_Chrizantemos.usdz; sourceTree = "<group>"; };
+		7F1CD6212F9FA6BB005CC9D6 /* Eternal_Bloom__Fatima.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = Eternal_Bloom__Fatima.usdz; sourceTree = "<group>"; };
+		7F1CD6222F9FA6BB005CC9D6 /* Grass.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = Grass.usdz; sourceTree = "<group>"; };
+		7F1CD6232F9FA6BB005CC9D6 /* Grass_free_download.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = Grass_free_download.usdz; sourceTree = "<group>"; };
+		7F1CD6242F9FA6BB005CC9D6 /* Lily_flowered_maroon_tulip.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = Lily_flowered_maroon_tulip.usdz; sourceTree = "<group>"; };
+		7F1CD6252F9FA6BB005CC9D6 /* Lowpoly_fish_pack.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = Lowpoly_fish_pack.usdz; sourceTree = "<group>"; };
+		7F1CD6262F9FA6BB005CC9D6 /* Moon_tears.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = Moon_tears.usdz; sourceTree = "<group>"; };
+		7F1CD6272F9FA6BB005CC9D6 /* Nettle_-_Low_Poly.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Nettle_-_Low_Poly.usdz"; sourceTree = "<group>"; };
+		7F1CD6282F9FA6BB005CC9D6 /* Realistic_grass.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = Realistic_grass.usdz; sourceTree = "<group>"; };
+		7F1CD6292F9FA6BB005CC9D6 /* Realtime_Grass.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = Realtime_Grass.usdz; sourceTree = "<group>"; };
+		7F1CD62A2F9FA6BB005CC9D6 /* Tropical_Plants_Pack_M02P.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = Tropical_Plants_Pack_M02P.usdz; sourceTree = "<group>"; };
+		7F1CD6362F9FBB7C005CC9D6 /* Low_Poly_Tree_Scene_Free.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = Low_Poly_Tree_Scene_Free.usdz; sourceTree = "<group>"; };
 		8E0100000000000000000001 /* RealityHabitatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealityHabitatView.swift; sourceTree = "<group>"; };
 		8E0100000000000000000003 /* RealitySceneManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealitySceneManager.swift; sourceTree = "<group>"; };
 		8E0100000000000000000005 /* GardenBiomes.usdz */ = {isa = PBXFileReference; lastKnownFileType = file.usdz; path = GardenBiomes.usdz; sourceTree = "<group>"; };
-		C417AA9B19AE403346037618 /* Creature.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Creature.swift; sourceTree = "<group>"; };
-		C8036417D2978CBF31497313 /* AppColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppColors.swift; sourceTree = "<group>"; };
 		8E0200000000000000000001 /* NewsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewsService.swift; sourceTree = "<group>"; };
 		8E0200000000000000000003 /* HapticManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticManager.swift; sourceTree = "<group>"; };
 		8E0200000000000000000005 /* EnvironmentProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvironmentProfile.swift; sourceTree = "<group>"; };
 		8E0200000000000000000007 /* BluetoothManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothManager.swift; sourceTree = "<group>"; };
+		C417AA9B19AE403346037618 /* Creature.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Creature.swift; sourceTree = "<group>"; };
+		C8036417D2978CBF31497313 /* AppColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppColors.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -77,6 +101,16 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		8E0200000000000000000100 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				8E0200000000000000000001 /* NewsService.swift */,
+				8E0200000000000000000003 /* HapticManager.swift */,
+				8E0200000000000000000007 /* BluetoothManager.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
 		C151F0E0D13C0F3EB94A1D76 /* Models */ = {
 			isa = PBXGroup;
 			children = (
@@ -90,21 +124,23 @@
 		F9219B53FCCBB8B0321167A8 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				7F1CD6362F9FBB7C005CC9D6 /* Low_Poly_Tree_Scene_Free.usdz */,
+				7F1CD6202F9FA6BB005CC9D6 /* Blue_Chrizantemos.usdz */,
+				7F1CD6212F9FA6BB005CC9D6 /* Eternal_Bloom__Fatima.usdz */,
+				7F1CD6222F9FA6BB005CC9D6 /* Grass.usdz */,
+				7F1CD6232F9FA6BB005CC9D6 /* Grass_free_download.usdz */,
+				7F1CD6242F9FA6BB005CC9D6 /* Lily_flowered_maroon_tulip.usdz */,
+				7F1CD6252F9FA6BB005CC9D6 /* Lowpoly_fish_pack.usdz */,
+				7F1CD6262F9FA6BB005CC9D6 /* Moon_tears.usdz */,
+				7F1CD6272F9FA6BB005CC9D6 /* Nettle_-_Low_Poly.usdz */,
+				7F1CD6282F9FA6BB005CC9D6 /* Realistic_grass.usdz */,
+				7F1CD6292F9FA6BB005CC9D6 /* Realtime_Grass.usdz */,
+				7F1CD62A2F9FA6BB005CC9D6 /* Tropical_Plants_Pack_M02P.usdz */,
 				C8036417D2978CBF31497313 /* AppColors.swift */,
 				3253E6B18C5DB2EC39D19EB5 /* Assets.xcassets */,
 				8E0100000000000000000005 /* GardenBiomes.usdz */,
 			);
 			path = Resources;
-			sourceTree = "<group>";
-		};
-		8E0200000000000000000100 /* Services */ = {
-			isa = PBXGroup;
-			children = (
-				8E0200000000000000000001 /* NewsService.swift */,
-				8E0200000000000000000003 /* HapticManager.swift */,
-				8E0200000000000000000007 /* BluetoothManager.swift */,
-			);
-			path = Services;
 			sourceTree = "<group>";
 		};
 		MAIN_GROUP = {
@@ -173,6 +209,18 @@
 			buildActionMask = 2147483647;
 			files = (
 				3253E6B28C5DB2EC39D19EB5 /* Assets.xcassets in Resources */,
+				7F1CD62B2F9FA6BB005CC9D6 /* Moon_tears.usdz in Resources */,
+				7F1CD62C2F9FA6BB005CC9D6 /* Realistic_grass.usdz in Resources */,
+				7F1CD62D2F9FA6BB005CC9D6 /* Tropical_Plants_Pack_M02P.usdz in Resources */,
+				7F1CD62E2F9FA6BB005CC9D6 /* Blue_Chrizantemos.usdz in Resources */,
+				7F1CD6372F9FBB7C005CC9D6 /* Low_Poly_Tree_Scene_Free.usdz in Resources */,
+				7F1CD62F2F9FA6BB005CC9D6 /* Lily_flowered_maroon_tulip.usdz in Resources */,
+				7F1CD6302F9FA6BB005CC9D6 /* Grass_free_download.usdz in Resources */,
+				7F1CD6312F9FA6BB005CC9D6 /* Nettle_-_Low_Poly.usdz in Resources */,
+				7F1CD6322F9FA6BB005CC9D6 /* Eternal_Bloom__Fatima.usdz in Resources */,
+				7F1CD6332F9FA6BB005CC9D6 /* Lowpoly_fish_pack.usdz in Resources */,
+				7F1CD6342F9FA6BB005CC9D6 /* Realtime_Grass.usdz in Resources */,
+				7F1CD6352F9FA6BB005CC9D6 /* Grass.usdz in Resources */,
 				8E0100000000000000000006 /* GardenBiomes.usdz in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -206,7 +254,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 46;
 				DEVELOPMENT_TEAM = 9BQDEVHKJZ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Symbiotic;
@@ -221,7 +269,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.2;
+				MARKETING_VERSION = 1.2.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lightwave.symbiotic;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -236,7 +284,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 46;
 				DEVELOPMENT_TEAM = 9BQDEVHKJZ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Symbiotic;
@@ -251,7 +299,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.2;
+				MARKETING_VERSION = 1.2.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lightwave.symbiotic;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

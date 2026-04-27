@@ -6,6 +6,7 @@ import SwiftUI
 import GameplayKit
 import Speech
 import AVFoundation
+import AVKit
 
 // MARK: - Reality Scene Manager
 @MainActor
@@ -14,9 +15,13 @@ class RealitySceneManager: ObservableObject {
     var creatureEntity: Entity?
     var natureEntities: [Entity] = []
     var horizontalObstacles: [Entity] = [] // Whitelist: Walls, Trees, Pole, Ball
+    private var sunLight: DirectionalLight?
+    private var rainEmitter: Entity?
+    private var fireflyEmitter: Entity?
     var creatureModel: Creature? // Back-reference for sentience and stats
     var rainEntities: [Entity] = []
     var fireflyEntities: [Entity] = []
+    var grassPatches: [Entity] = []
     private var rockTexture: TextureResource?
     private var thatchTexture: TextureResource?
     private var umbrellaTexture: TextureResource?
@@ -27,6 +32,7 @@ class RealitySceneManager: ObservableObject {
     private var shelterEntity: Entity?
     private var dirtBaseEntity: ModelEntity?
     private var dirtTexture: TextureResource?
+    private var groundTexture: TextureResource?
     private var groundEntity: ModelEntity?
     
     // Environment Tracking
@@ -63,6 +69,7 @@ class RealitySceneManager: ObservableObject {
     private var locomotionVelocity: SIMD3<Float> = .zero
     private var creatureBodyMaterial: PhysicallyBasedMaterial?
     private var gaitProgress: Float = 0
+    private var currentFacingAngle: Float = 0
     private var idleProgress: Float = 0
     private var limbs: [Entity] = []
     private var mouthEntity: ModelEntity?
@@ -92,7 +99,19 @@ class RealitySceneManager: ObservableObject {
     
     // DEBUG VISUALS
     private var creatureGlow: PointLight?
+    private var waterEntity: ModelEntity?
+    private var wavePhase: Float = 0
     private var cycleFrameCount: Int = 0
+    private var cloudEntities: [(entity: Entity, speed: Float, angle: Float)] = [] // 3D floating clouds
+    
+    // DEBUG TOGGLES FOR USDZ ASSETS
+    static let enableUSDZTrees = false
+    static let enableUSDZFish = true
+    
+    // USDZ ASSET TEMPLATES
+    private var treeTemplates: [Entity] = []
+    private var fishTemplates: [Entity] = []
+    private var activeFishEntities: [(entity: Entity, speed: Float, center: SIMD3<Float>)] = []
     
     // MOOD AESTHETICS
     private var aestheticsUpdateFrame: Int = 0
@@ -103,9 +122,15 @@ class RealitySceneManager: ObservableObject {
     ]
     
     // NOISE FOR HILLS (Adjusted for "Hillier" feel: Lower frequency = Broader hills)
-    private let noiseSource = GKPerlinNoiseSource(frequency: 0.1, octaveCount: 3, persistence: 0.5, lacunarity: 2.0, seed: 42)
-    private lazy var noise = GKNoise(noiseSource)
-    private lazy var noiseMap = GKNoiseMap(noise)
+    private var noiseSource: GKPerlinNoiseSource!
+    private var noise: GKNoise!
+    
+    // Deterministic random generator for trees/rocks
+    private var randomSource: GKMersenneTwisterRandomSource!
+    private func randomFloat(in range: ClosedRange<Float>) -> Float {
+        let val = randomSource.nextUniform()
+        return range.lowerBound + val * (range.upperBound - range.lowerBound)
+    }
     
     @Published var weather: WeatherState = .sunny
     
@@ -121,52 +146,195 @@ class RealitySceneManager: ObservableObject {
     private let environmentGroup = CollisionGroup(rawValue: 1 << 2)
     private let itemGroup = CollisionGroup(rawValue: 1 << 3)
     
+    @Published var isLoaded = false
+    
     init() {
         self.arView = ARView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
-        
-        // High-Fidelity Render Settings
         arView.renderOptions.insert(.disableHDR) // Disable default HDR to manually control lighting
         
-        // 1. Load Assets from environment profile FIRST
+        // Load Assets
         self.rockTexture = try? TextureResource.load(contentsOf: URL(fileURLWithPath: currentEnvironment.rockTexturePath))
         self.thatchTexture = try? TextureResource.load(contentsOf: URL(fileURLWithPath: currentEnvironment.thatchTexturePath))
-        self.skyTextureSunny = try? TextureResource.load(contentsOf: URL(fileURLWithPath: currentEnvironment.skyTextureSunnyPath))
-        self.skyTextureStormy = try? TextureResource.load(contentsOf: URL(fileURLWithPath: currentEnvironment.skyTextureStormyPath))
-        self.dirtTexture = try? TextureResource.load(contentsOf: URL(fileURLWithPath: currentEnvironment.groundBaseTexturePath))
+        self.skyTextureSunny = loadTexture(at: currentEnvironment.skyTextureSunnyPath)
+        self.skyTextureStormy = loadTexture(at: currentEnvironment.skyTextureStormyPath)
+        
+        let dirtPath = "/Users/arakirley/.gemini/antigravity/brain/9a07ccd8-bd5b-41af-903b-d9cf88df4525/rocky_dirt_foundation_texture_1777069324535.png"
+        self.dirtTexture = loadTexture(at: dirtPath)
+        
+        let grassPath = "/Users/arakirley/.gemini/antigravity/brain/9a07ccd8-bd5b-41af-903b-d9cf88df4525/ultra_vibrant_grass_texture_1777069312456.png"
+        self.groundTexture = loadTexture(at: grassPath)
         
         let existingUmbrellaPath = "/Users/arakirley/.gemini/antigravity/brain/523e2905-0b47-46b7-bcd2-4caa0cd88fd2/blue_white_striped_umbrella_texture_1776598983271.png"
         self.umbrellaTexture = try? TextureResource.load(contentsOf: URL(fileURLWithPath: existingUmbrellaPath))
         
-        // 2. Setup Scene
-        setupEnvironment()
-        addSkybox()
-        
         startEnvironmentalSimulation()
-        generateHighFidelityWorld()
-        spawnBeachBall()
         
-        // Connect to the World
         Task {
             self.liveNewsHeadlines = await NewsService.shared.fetchLatestNews()
-            print("🗞️ Bubbles has finished reading today's headlines! count: \(self.liveNewsHeadlines.count)")
+            await MainActor.run {
+                self.loadUSDZAssets()
+            }
+        }
+    }
+    
+    private func loadUSDZAssets() {
+        let basePath = "/Users/arakirley/Vibes/Symbiotic/Symbiotic/Resources/"
+        
+        func extractTemplates(from filename: String) -> [Entity] {
+            var url: URL? = nil
+            if let bundleUrl = Bundle.main.url(forResource: filename, withExtension: nil) {
+                url = bundleUrl
+            } else {
+                url = URL(fileURLWithPath: basePath + filename)
+            }
+            do {
+                let rootEntity = try Entity.load(contentsOf: url!)
+                var results: [Entity] = []
+                
+                // RECURSIVE DISCOVERY: Find nodes that represent actual objects (Palm, Banana, Fish, etc.)
+                func findLeaves(in entity: Entity) {
+                    let name = entity.name.lowercased()
+                    
+                    // EXPLICIT BLOCK: Kill the blue sphere!
+                    if name.contains("circle") || name.contains("backdrop") || name.contains("bg_") || name.contains("sky") {
+                        print("   🚫 Blocking utility node: \(entity.name)")
+                        return
+                    }
+                    
+                    // If the node name looks like a specific asset (Static Mesh or Tree), take it.
+                    // Common prefixes in this pack: SM_, tree_, Fish_
+                    if name.contains("sm_") || name.contains("tree_") || name.contains("fish_") || name.contains("plant_") {
+                        
+                        // AGGRESSIVE FILTER: Monstera and Ferns have overlapping alpha that causes "box" glitches in RealityKit.
+                        // We will skip them and only use the cleaner Palm and Banana assets.
+                        if name.contains("monstera") || name.contains("fern") {
+                            print("   🧹 Removing glitchy foliage node: \(entity.name)")
+                            return
+                        }
+                        
+                        // Reset and prepare for template use
+                        entity.position = .zero
+                        entity.scale = [1, 1, 1]
+                        
+                        // MATERIAL FIX: Remove white "glow" halos from transparent leaves
+                        func applyMaterialFix(to node: Entity) {
+                            if let model = node as? ModelEntity {
+                                var fixedMaterials: [RealityKit.Material] = []
+                                for mat in model.model?.materials ?? [] {
+                                    if var pbr = mat as? PhysicallyBasedMaterial {
+                                        pbr.specular = .init(floatLiteral: 0.0)
+                                        pbr.clearcoat = .init(floatLiteral: 0.0)
+                                        pbr.roughness = .init(floatLiteral: 0.8)
+                                        pbr.blending = .transparent(opacity: .init(floatLiteral: 1.0))
+                                        fixedMaterials.append(pbr)
+                                    } else {
+                                        fixedMaterials.append(mat)
+                                    }
+                                }
+                                model.model?.materials = fixedMaterials
+                            }
+                            for child in node.children { applyMaterialFix(to: child) }
+                        }
+                        applyMaterialFix(to: entity)
+                        
+                        let bounds = entity.visualBounds(relativeTo: entity)
+                        let maxDim = max(bounds.max.x - bounds.min.x, max(bounds.max.y - bounds.min.y, bounds.max.z - bounds.min.z))
+                        
+                        if maxDim > 0.05 { // Ensure it's not an empty container
+                            var targetSize: Float = 1.0
+                            if filename.lowercased().contains("fish") { targetSize = 0.5 }
+                            else if filename.lowercased().contains("tropical") || name.contains("palm") || name.contains("banana") { targetSize = 6.0 } // Back to 6m height
+                            else { targetSize = 0.8 } // Back to original plant size
+                            
+                            entity.scale = [1, 1, 1] * (targetSize / maxDim)
+                            results.append(entity)
+                            print("   🌴 Extracted: \(entity.name) (\(String(format: "%.1f", targetSize))m)")
+                            return // Found a leaf, don't go deeper into its sub-meshes
+                        }
+                    }
+                    
+                    // Otherwise, keep looking deeper
+                    for child in entity.children {
+                        findLeaves(in: child)
+                    }
+                }
+                
+                findLeaves(in: rootEntity)
+                
+                print("✅ Successfully loaded \(filename) - Extracted \(results.count) templates")
+                return results.isEmpty ? [rootEntity] : results
+            } catch {
+                print("❌ Failed to load \(filename): \(error)")
+                return []
+            }
+        }
+        
+        print("🛠️ Loading USDZ Assets: Trees=\(Self.enableUSDZTrees), Fish=\(Self.enableUSDZFish)")
+        
+        if Self.enableUSDZTrees {
+            self.treeTemplates = extractTemplates(from: "Tropical_Plants_Pack_M02P.usdz")
+        } else {
+            self.treeTemplates = []
+        }
+        
+        if Self.enableUSDZFish {
+            self.fishTemplates = extractTemplates(from: "Lowpoly_fish_pack.usdz")
+        } else {
+            self.fishTemplates = []
+        }
+    }
+    
+    func rebuildWorld() {
+        isLoaded = false
+        arView.scene.anchors.removeAll()
+        
+        // Reset tracking arrays
+        natureEntities.removeAll()
+        fireflyEntities.removeAll()
+        rainEntities.removeAll()
+        grassPatches.removeAll()
+        activeFoodPellets.removeAll()
+        horizontalObstacles.removeAll()
+        limbs.removeAll()
+        activeFishEntities.removeAll()
+        ballEntity = nil
+        creatureEntity = nil
+        speechBubbleEntity = nil
+        shelterEntity = nil
+        cloudEntities.removeAll()
+        
+        Task {
+            // Artificial delay to let the UI display the loading screen gracefully
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            await MainActor.run {
+                self.loadUSDZAssets() // Reload templates based on latest Settings toggles
+                setupEnvironment()
+                addSkybox()
+                generateHighFidelityWorld()
+                if let creature = self.creatureModel {
+                    addCreature(creature) // Re-add creature if it was active
+                }
+                spawnBeachBall()
+                isLoaded = true
+            }
         }
     }
     
     private func addSkybox() {
         // 1. SUNNY SKY (Inner Sphere)
-        let skyMesh = MeshResource.generateSphere(radius: 95)
+        let skyMesh = MeshResource.generateSphere(radius: 1900)
         var skyMat = UnlitMaterial()
         if let tex = skyTextureSunny {
             skyMat.color = .init(tint: .white, texture: .init(tex))
         } else {
-            skyMat.color = .init(tint: .systemBlue)
+            skyMat.color = .init(tint: .white, texture: .init(generateProceduralSky()))
         }
         let skySunny = ModelEntity(mesh: skyMesh, materials: [skyMat])
         skySunny.scale = [-1, 1, 1] // Invert normals
         self.skySunnyEntity = skySunny
         
         // 2. STORMY SKY (Outer Sphere)
-        let stormyMesh = MeshResource.generateSphere(radius: 100)
+        let stormyMesh = MeshResource.generateSphere(radius: 2000)
         var stormyMat = UnlitMaterial()
         if let tex = skyTextureStormy {
             stormyMat.color = .init(texture: .init(tex))
@@ -203,27 +371,29 @@ class RealitySceneManager: ObservableObject {
         // 1. BLEND SKYBOXES
         // We fade the inner (sunny) skybox out to reveal the stormy sky behind it
         if let sky = skySunnyEntity {
-            var mat = sky.model?.materials.first as? UnlitMaterial ?? UnlitMaterial()
-            let opacity = 1.0 - weatherTransition
-            mat.color = .init(tint: .white.withAlphaComponent(CGFloat(opacity)), texture: mat.color.texture)
-            sky.model?.materials = [mat]
+            let opacity = Float(1.0 - weatherTransition)
+            
+            // Use OpacityComponent instead of material alpha to prevent RealityKit from permanently 
+            // placing the skybox into the transparent sorting queue (which overwrites the water)
+            if var opacityComp = sky.components[OpacityComponent.self] {
+                opacityComp.opacity = opacity
+                sky.components.set(opacityComp)
+            } else {
+                sky.components.set(OpacityComponent(opacity: opacity))
+            }
+            
             sky.isEnabled = opacity > 0.001
         }
         
         // 2. BLEND LIGHTING
         // Sun intensity drops during storms
         let baseSunIntensity: Float = weather == .stormy ? 800 : 6000
-        // Find existing sun
-        for anchor in arView.scene.anchors {
-            if let sun = anchor.children.first as? DirectionalLight {
-                if sun.shadow != nil { // This is our sun
-                    sun.light.intensity = simd_mix(sun.light.intensity, baseSunIntensity, 0.01)
-                    // Sun color shifts warmer to cooler
-                    let dayColor = currentEnvironment.ambientColorDay
-                    let stormColor = currentEnvironment.ambientColorStorm
-                    sun.light.color = lerpColor(dayColor, stormColor, t: CGFloat(weatherTransition))
-                }
-            }
+        
+        if let sun = sunLight {
+            sun.light.intensity = simd_mix(sun.light.intensity, baseSunIntensity, 0.01)
+            let dayColor = currentEnvironment.ambientColorDay
+            let stormColor = currentEnvironment.ambientColorStorm
+            sun.light.color = lerpColor(dayColor, stormColor, t: CGFloat(weatherTransition))
         }
     }
     
@@ -239,11 +409,18 @@ class RealitySceneManager: ObservableObject {
     }
     
     private func setupEnvironment() {
-        let baseSize: Float = 40.0
-        let baseDepth: Float = 2.0
+        let seed = Int32(creatureModel?.worldSeed ?? 42)
         
-        // 1. CONTOURED EARTH FOUNDATION (Mirroring the hills)
-        let baseMesh = generateDirtFoundation(width: baseSize, depth: baseSize, segments: 40, baseDepth: baseDepth)
+        // 1. Initialize deterministic generators bound to this creature
+        self.noiseSource = GKPerlinNoiseSource(frequency: 0.1, octaveCount: 3, persistence: 0.5, lacunarity: 2.0, seed: seed)
+        self.noise = GKNoise(self.noiseSource)
+        self.randomSource = GKMersenneTwisterRandomSource(seed: UInt64(seed))
+        
+        let baseSize: Float = 800.0
+        let baseDepth: Float = 30.0 // Increased from 10.0 to 30.0 to safely clear -15.0m valleys!
+        
+        // 2. CONTOURED EARTH FOUNDATION (Mirroring the hills)
+        let baseMesh = generateDirtFoundation(width: baseSize, depth: baseSize, segments: 100, baseDepth: baseDepth)
         var baseMat = PhysicallyBasedMaterial()
         if let tex = dirtTexture {
             baseMat.baseColor = .init(tint: .white, texture: .init(tex))
@@ -255,15 +432,40 @@ class RealitySceneManager: ObservableObject {
         self.dirtBaseEntity = baseEntity
         
         // 2. SURFACE HILLS (Grass)
-        let groundEntity = generateHillMesh(width: baseSize, depth: baseSize, segments: 40)
-        let grassTexture = generateTiledGrassTexture()
+        let groundEntity = generateHillMesh(width: baseSize, depth: baseSize, segments: 100)
         var groundMat = PhysicallyBasedMaterial()
-        groundMat.baseColor = .init(texture: .init(grassTexture))
-        groundMat.roughness = 1.0 // Fully matte for depth
+        // Use a dynamic elevation texture to create sand below -12m
+        groundMat.baseColor = .init(tint: .white, texture: .init(generateElevationTexture()))
+        groundMat.roughness = 1.0 
+        groundMat.specular = .init(floatLiteral: 0.0) // No shiny highlights on grass
         groundMat.clearcoat = 0.0
         groundEntity.model?.materials = [groundMat]
         
         let anchor = AnchorEntity(world: .zero)
+        
+        // 3. GRID-BASED GRASS SYSTEM (Distance Culling Enabled)
+        // Divide into an 8x8 grid of 50m patches (400x400m area)
+        let gridSize = 8
+        let patchSize: Float = 50.0
+        let bladesPerPatch = 50_000 // BUMPED UP! Total: ~3.2 million blades!
+        
+        for gridX in 0..<gridSize {
+            for gridZ in 0..<gridSize {
+                let centerX = Float(gridX) * patchSize - (Float(gridSize) * patchSize / 2.0) + (patchSize / 2.0)
+                let centerZ = Float(gridZ) * patchSize - (Float(gridSize) * patchSize / 2.0) + (patchSize / 2.0)
+                
+                if let grassPatch = generateGridGrassPatch(count: bladesPerPatch, size: patchSize, centerX: centerX, centerZ: centerZ) {
+                    grassPatch.position = [centerX, 0, centerZ]
+                    anchor.addChild(grassPatch)
+                    self.grassPatches.append(grassPatch)
+                }
+            }
+        }
+        
+        // 4. WATER BODIES (Lowest 5% only)
+        // Height range is roughly -15 to 15 (30m total). 5% of 30m is 1.5m.
+        // Base is -15, so water at -13.5m.
+        setupWater(anchor: anchor, level: -13.5)
         anchor.addChild(baseEntity)
         anchor.addChild(groundEntity)
         arView.scene.addAnchor(anchor)
@@ -287,18 +489,19 @@ class RealitySceneManager: ObservableObject {
     }
     
     private func setupLighting() {
-        // SUN LIGHT (Shadows enabled)
+        // SUN LIGHT (Shadows enabled) - Dimmed from 6000
         let sun = DirectionalLight()
-        sun.light.intensity = 6000
-        sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: 40, depthBias: 1.0)
+        sun.light.intensity = 3500
+        sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: 80, depthBias: 1.0)
         let sunAnchor = AnchorEntity(world: [15, 25, 15])
         sunAnchor.look(at: .zero, from: [15, 25, 15], relativeTo: nil)
         sunAnchor.addChild(sun)
         arView.scene.addAnchor(sunAnchor)
+        self.sunLight = sun
         
-        // FILL LIGHT
+        // FILL LIGHT - Dimmed from 1500
         let fillLight = PointLight()
-        fillLight.light.intensity = 1500
+        fillLight.light.intensity = 800
         let fillAnchor = AnchorEntity(world: [0, 20, 0])
         fillAnchor.addChild(fillLight)
         arView.scene.addAnchor(fillAnchor)
@@ -325,9 +528,15 @@ class RealitySceneManager: ObservableObject {
     
     private func startEnvironmentalSimulation() {
         // Lower logical update rates for better performance (60Hz -> 30Hz)
+        // WIND-DRIVEN CLOUD DRIFT
+        Timer.publish(every: 1/10, on: .main, in: .common).autoconnect().sink { [weak self] _ in
+            self?.driftClouds()
+        }.store(in: &cancellables)
+        
         Timer.publish(every: 1/30, on: .main, in: .common).autoconnect().sink { [weak self] _ in
             self?.updateWind()
             self?.updateFireflies()
+            self?.updateWaterAndFish()
         }.store(in: &cancellables)
         
         Timer.publish(every: 60.0, on: .main, in: .common).autoconnect().sink { [weak self] _ in
@@ -342,7 +551,7 @@ class RealitySceneManager: ObservableObject {
     
     private func cycleWeather() {
         let roll = Double.random(in: 0...1)
-        if roll > 0.7 {
+        if roll > 0.9 {
             self.weather = .stormy
             self.startRain()
             self.seekShelter()
@@ -357,51 +566,80 @@ class RealitySceneManager: ObservableObject {
         // CLEAN SLATE WORLD GENERATION
         let natureAnchor = AnchorEntity(world: .zero)
         self.natureEntities = []
-        
         var spawnPoints: [SIMD3<Float>] = []
         
         // Reserve the Umbrella's "Home" spot so trees don't spawn on top of it!
         let umbrellaHome = SIMD3<Float>(-6.0, 0, 6.0)
         spawnPoints.append(umbrellaHome)
         
-        // 1. Optimized Tree Placement (10 highly detailed trees, forced 5.5m spacing)
-        for _ in 0..<10 {
-            let x = Float.random(in: -14...14)
-            let z = Float.random(in: -14...14)
+        // 1. Optimized High-Quality Forest (100 trees)
+        for _ in 0..<100 {
+            let x = randomFloat(in: -380...380)
+            let z = randomFloat(in: -380...380)
             let pos = SIMD3<Float>(x, 0, z)
+            let h = getTerrainHeight(at: pos)
             
-            // 5.5m spacing + 3m spawn clearance
-            if length(pos) < 3.0 { continue }
-            if spawnPoints.contains(where: { length($0 - pos) < 5.5 }) { continue }
+            // 6.0m spacing to ensure performance with high-quality models
+            if length(pos) < 5.0 { continue }
+            if h < -10.0 { continue }
+            if spawnPoints.contains(where: { length($0 - pos) < 6.0 }) { continue }
             
             spawnPoints.append(pos)
+            
             let tree = createProceduralTree()
             tree.name = "Tree_\(self.natureEntities.count + 1)"
-            let h = getTerrainHeight(at: pos)
             tree.position = [x, h, z]
-            tree.scale = [1, 1, 1] * Float.random(in: 0.9...1.3)
+            tree.orientation = simd_quatf(angle: randomFloat(in: 0...(2 * .pi)), axis: [0, 1, 0])
+            tree.scale = [1, 1, 1] * randomFloat(in: 0.9...1.3)
             natureAnchor.addChild(tree)
             self.natureEntities.append(tree)
             self.horizontalObstacles.append(tree)
         }
         
-        // 2. Strategic Rock Placement (5 clusters)
-        for _ in 0..<5 {
-            let x = Float.random(in: -14...14)
-            let z = Float.random(in: -14...14)
+        // No fish, back to basics
+        if Self.enableUSDZFish && fishTemplates.isEmpty == false {
+            for _ in 0..<30 {
+                let x = randomFloat(in: -380...380)
+                let z = randomFloat(in: -380...380)
+                let h = getTerrainHeight(at: [x, 0, z])
+                if h < -14.0 { // Deep water
+                    let fish = fishTemplates.randomElement()!.clone(recursive: true)
+                    let depth = randomFloat(in: -13.0 ... -11.0)
+                    fish.position = [x, depth, z]
+                    
+                    // Fix orientation: many USDZ fish face "Down" or "Up" by default
+                    let pitchFix = simd_quatf(angle: .pi/2, axis: [1, 0, 0])
+                    fish.orientation = pitchFix
+                    
+                    fish.scale *= randomFloat(in: 0.8...1.5)
+                    natureAnchor.addChild(fish)
+                    activeFishEntities.append((entity: fish, speed: randomFloat(in: 0.01...0.03), center: fish.position))
+                }
+            }
+        }
+        
+        // 2. Strategic Rock Placement (20 clusters)
+        for _ in 0..<20 {
+            let x = randomFloat(in: -380...380)
+            let z = randomFloat(in: -380...380)
             let pos = SIMD3<Float>(x, 0, z)
+            let h = getTerrainHeight(at: pos)
             
+            // avoid water/sand
             if length(pos) < 3.0 { continue }
-            if spawnPoints.contains(where: { length($0 - pos) < 5.5 }) { continue }
+            if h < -10.0 { continue }
+            if spawnPoints.contains(where: { length($0 - pos) < 4.5 }) { continue }
             
             spawnPoints.append(pos)
             let rock = createProceduralRock()
             rock.name = "Rock_\(self.natureEntities.count + 1)"
-            let h = getTerrainHeight(at: pos)
             rock.position = [x, h - 0.1, z]
             natureAnchor.addChild(rock)
             // DO NOT add rocks to natureEntities anymore - Bubbles should walk over/through them horizontally
         }
+        
+        // Spawn 3D volumetric clouds
+        createClouds(anchor: natureAnchor)
         
         createFireflies(anchor: natureAnchor)
         
@@ -412,67 +650,70 @@ class RealitySceneManager: ObservableObject {
         umbrella.position = [-6.0, uh, 6.0]
         natureAnchor.addChild(umbrella)
         self.shelterEntity = umbrella
-        // self.natureEntities.append(umbrella) // REMOVED: Umbrella is solid and unwavering
         self.horizontalObstacles.append(umbrella)
-        
-        generateFoliage(anchor: natureAnchor)
         arView.scene.addAnchor(natureAnchor)
     }
     
     private func createProceduralTree() -> Entity {
         let root = Entity()
-        let trunkMesh = MeshResource.generateBox(size: [0.35, 4.5, 0.35])
-        var trunkMat = PhysicallyBasedMaterial()
-        trunkMat.baseColor = .init(tint: .init(red: 0.35, green: 0.25, blue: 0.15, alpha: 1.0))
-        trunkMat.roughness = 1.0
-        trunkMat.clearcoat = 0.0
-        let trunk = ModelEntity(mesh: trunkMesh, materials: [trunkMat])
         
-        // TREE FILTER: Collide with Creature AND Items (Ball)
-        let filterMask = creatureGroup.union(itemGroup)
-        let filter = CollisionFilter(group: environmentGroup, mask: filterMask)
-        trunk.components.set(CollisionComponent(shapes: [.generateBox(width: 0.45, height: 4.5, depth: 0.45)], filter: filter))
-        trunk.components.set(PhysicsBodyComponent(mode: .static))
-        trunk.name = "Tree_Trunk"
+        // ── SIMPLIFIED CURVED TRUNK ───────────────────────────────────────────────────────
+        // Reduced from 4 segments to 2 for 50% entity savings
+        let segments = 2
+        let segmentHeight: Float = randomFloat(in: 3.0...4.0) / Float(segments)
+        let trunkRadius: Float = randomFloat(in: 0.22...0.32)
+        let leanAngle = randomFloat(in: -0.12...0.12)
         
-        trunk.position.y = 2.25
-        root.addChild(trunk)
+        var barkMat = PhysicallyBasedMaterial()
+        barkMat.baseColor = .init(tint: UIColor(red: 0.45, green: 0.35, blue: 0.25, alpha: 1.0))
+        barkMat.roughness = 0.95
         
-        let leafMesh = MeshResource.generateSphere(radius: 1.3)
-        var leafMat = PhysicallyBasedMaterial()
-        leafMat.baseColor = .init(tint: .init(red: 0.1, green: 0.4, blue: 0.1, alpha: 1.0))
-        leafMat.roughness = 0.8
-        
-        for i in 0..<6 {
-            let foliage = ModelEntity(mesh: leafMesh, materials: [leafMat])
-            // Performance: Logic throttling (done elsewhere) provides most of the gains
-            let offset: Float = 0.9
-            foliage.position = [
-                Float.random(in: -offset...offset),
-                Float(4.5 + Double(i) * 0.4),
-                Float.random(in: -offset...offset)
-            ]
-            foliage.scale = [1, 0.7, 1] * Float.random(in: 0.8...1.2)
-            root.addChild(foliage)
+        var lastPivot = root
+        for i in 0..<segments {
+            let mesh = MeshResource.generateCylinder(height: segmentHeight, radius: trunkRadius * (1.0 - Float(i)*0.1))
+            let segment = ModelEntity(mesh: mesh, materials: [barkMat])
+            segment.position.y = segmentHeight / 2
+            
+            let pivot = Entity()
+            pivot.position.y = i == 0 ? 0 : segmentHeight
+            pivot.orientation = simd_quatf(angle: leanAngle, axis: [1, 0, 1])
+            pivot.addChild(segment)
+            
+            lastPivot.addChild(pivot)
+            lastPivot = pivot
         }
         
-        // Branches
-        let branchMesh = MeshResource.generateBox(size: [0.15, 1.8, 0.15])
-        for _ in 0..<3 {
-            let branch = ModelEntity(mesh: branchMesh, materials: [trunkMat])
-            branch.position = [0, Float.random(in: 2.5...3.8), 0]
+        // ── OPTIMIZED FRONDS ─────────────────────────────────────
+        // Reduced layers and fronds per layer for massive entity savings (148 -> 26 entities per tree)
+        let layers = 2
+        let frondsPerLayer = 6
+        
+        for layer in 0..<layers {
+            let layerHeightOffset = Float(layer) * 0.5
             
-            // Random horizontal rotation, and tilt outwards
-            let horizontalAngle = Float.random(in: 0...2 * .pi)
-            let tiltAngle = Float.random(in: 0.8...1.2) // ~60 degrees out
-            branch.orientation = simd_quatf(angle: horizontalAngle, axis: [0,1,0]) * simd_quatf(angle: tiltAngle, axis: [1,0,0])
-            
-            let branchFoliage = ModelEntity(mesh: leafMesh, materials: [leafMat])
-            // Performance: Logic throttling handles the bulk of optimization
-            branchFoliage.position = [0, 0.8, 0] // At end of branch
-            branchFoliage.scale = [0.6, 0.5, 0.6]
-            branch.addChild(branchFoliage)
-            root.addChild(branch)
+            for i in 0..<frondsPerLayer {
+                let frondBasePivot = Entity()
+                frondBasePivot.position.y = segmentHeight + layerHeightOffset
+                
+                let rotation = simd_quatf(angle: (Float(i) / Float(frondsPerLayer)) * .pi * 2 + (Float(layer) * 0.4), axis: [0, 1, 0])
+                let startUp = simd_quatf(angle: -0.14, axis: [1, 0, 0]) 
+                frondBasePivot.orientation = rotation * startUp
+                
+                let leafLength = randomFloat(in: 4.5...6.0) * (1.1 - Float(layer) * 0.1)
+                
+                // Use a single ModelEntity for the entire frond instead of 3 segments
+                let mesh = MeshResource.generateBox(size: [1.2, 0.015, leafLength])
+                var mat = PhysicallyBasedMaterial()
+                let greenHue = 0.6 + Float(layer) * 0.1
+                mat.baseColor = .init(tint: UIColor(red: 0.02, green: CGFloat(greenHue), blue: 0.1, alpha: 1.0))
+                mat.roughness = 0.7
+                
+                let frond = ModelEntity(mesh: mesh, materials: [mat])
+                frond.position.z = leafLength / 2.0
+                frondBasePivot.addChild(frond)
+                
+                lastPivot.addChild(frondBasePivot)
+            }
         }
         
         return root
@@ -480,8 +721,8 @@ class RealitySceneManager: ObservableObject {
     
     private func createProceduralRock() -> Entity {
         let root = Entity()
-        let clusterSize = Int.random(in: 3...5)
-        let baseRockSize = Float.random(in: 0.5...1.0)
+        let clusterSize = Int(randomFloat(in: 3...5))
+        let baseRockSize = randomFloat(in: 0.5...1.0)
         
         var rockMat = PhysicallyBasedMaterial()
         if let tex = rockTexture {
@@ -496,19 +737,19 @@ class RealitySceneManager: ObservableObject {
         let filter = CollisionFilter(group: groundGroup, mask: itemGroup) // Treated like floor now
         
         for _ in 0..<clusterSize {
-            let sX = baseRockSize * Float.random(in: 0.6...1.2)
-            let sY = baseRockSize * Float.random(in: 0.4...0.8)
-            let sZ = baseRockSize * Float.random(in: 0.6...1.2)
+            let sX = baseRockSize * randomFloat(in: 0.6...1.2)
+            let sY = baseRockSize * randomFloat(in: 0.4...0.8)
+            let sZ = baseRockSize * randomFloat(in: 0.6...1.2)
             
             let mesh = MeshResource.generateBox(size: [sX, sY, sZ])
             let subRock = ModelEntity(mesh: mesh, materials: [rockMat])
             
             // Random jitter and rotation
-            let jitterX = Float.random(in: -0.2...0.2)
-            let jitterZ = Float.random(in: -0.2...0.2)
+            let jitterX = randomFloat(in: -0.2...0.2)
+            let jitterZ = randomFloat(in: -0.2...0.2)
             subRock.position = [jitterX, sY/2 - 0.1, jitterZ]
-            subRock.orientation = simd_quatf(angle: Float.random(in: 0...2 * .pi), axis: [0, 1, 0]) *
-            simd_quatf(angle: Float.random(in: -0.2...0.2), axis: [1, 0, 0])
+            subRock.orientation = simd_quatf(angle: randomFloat(in: 0...(2 * .pi)), axis: [0, 1, 0]) *
+            simd_quatf(angle: randomFloat(in: -0.2...0.2), axis: [1, 0, 0])
             
             // Add to collision directly so it inherits the exact rotation and orientation of the rock model.
             let shape = ShapeResource.generateBox(width: sX * 0.85, height: sY * 0.85, depth: sZ * 0.85)
@@ -558,7 +799,7 @@ class RealitySceneManager: ObservableObject {
         light.position = [0, 3.0, 0]
         root.addChild(light)
         
-        // Static Collision (Pole only, to prevent Bubbles getting stuck on the roof)
+        // Static Collision (Pole only, to prevent the creature getting stuck on the roof)
         let filter = CollisionFilter(group: environmentGroup, mask: creatureGroup.union(itemGroup))
         root.components.set(CollisionComponent(shapes: [.generateBox(width: 0.15, height: 3.75, depth: 0.15).offsetBy(translation: [0, 1.875, 0])], filter: filter))
         root.components.set(PhysicsBodyComponent(mode: .static))
@@ -606,23 +847,113 @@ class RealitySceneManager: ObservableObject {
         return try! MeshResource.generate(from: [descriptor])
     }
     
-    private func createFireflies(anchor: AnchorEntity) {
-        let mesh = MeshResource.generateSphere(radius: 0.02)
-        var mat = UnlitMaterial()
-        mat.color = .init(tint: .init(red: 0.8, green: 1.0, blue: 0.5, alpha: 1.0))
-        
-        for _ in 0..<25 {
-            let firefly = ModelEntity(mesh: mesh, materials: [mat])
-            let x = Float.random(in: -15...15)
-            let z = Float.random(in: -15...15)
-            let h = getTerrainHeight(at: [x, 0, z])
-            firefly.position = [x, h + Float.random(in: 1.0...3.0), z]
+    // MARK: - 3D CLOUD SYSTEM
+    private func createClouds(anchor: AnchorEntity) {
+        // 20 volumetric cloud clusters floating at altitude 150-250m
+        for _ in 0..<20 {
+            let cloud = Entity()
             
-            // Attach point light
-            let light = PointLight()
-            light.light.intensity = 150
-            light.light.color = .init(red: 0.8, green: 1.0, blue: 0.5, alpha: 1.0)
-            firefly.addChild(light)
+            // Each cloud is a cluster of overlapping ellipsoids
+            let clusterSize = Int.random(in: 4...8)
+            for _ in 0..<clusterSize {
+                let rx = Float.random(in: 12...35)
+                let ry = Float.random(in: 5...12)
+                let rz = Float.random(in: 10...28)
+                let puff = ModelEntity(
+                    mesh: .generateSphere(radius: 1.0),
+                    materials: [makeCloudMaterial()]
+                )
+                puff.scale = [rx, ry, rz]
+                puff.position = [
+                    Float.random(in: -20...20),
+                    Float.random(in: -3...3),
+                    Float.random(in: -15...15)
+                ]
+                cloud.addChild(puff)
+            }
+            
+            // Random altitude and radius from center
+            let radius = Float.random(in: 50...350)
+            let angle = Float.random(in: 0...(2 * .pi))
+            let altitude = Float.random(in: 150...280)
+            cloud.position = [cos(angle) * radius, altitude, sin(angle) * radius]
+            
+            anchor.addChild(cloud)
+            
+            let driftSpeed = Float.random(in: 0.008...0.025) // slow drift
+            let driftAngle = Float.random(in: 0...(2 * .pi))
+            cloudEntities.append((entity: cloud, speed: driftSpeed, angle: driftAngle))
+        }
+    }
+    
+    private func makeCloudMaterial() -> UnlitMaterial {
+        var mat = UnlitMaterial()
+        let brightness = Float.random(in: 0.88...1.0)
+        let opacity = Float.random(in: 0.55...0.80)
+        mat.color = .init(tint: UIColor(
+            red: CGFloat(brightness),
+            green: CGFloat(brightness),
+            blue: CGFloat(min(brightness + 0.02, 1.0)),
+            alpha: CGFloat(opacity)
+        ))
+        return mat
+    }
+    
+    private func driftClouds() {
+        for i in cloudEntities.indices {
+            var entry = cloudEntities[i]
+            // Move cloud in its drift direction
+            let dx = cos(entry.angle) * entry.speed
+            let dz = sin(entry.angle) * entry.speed
+            entry.entity.position.x += dx
+            entry.entity.position.z += dz
+            
+            // Wrap around if drifted too far (1000m boundary)
+            let dist = length(SIMD2<Float>(entry.entity.position.x, entry.entity.position.z))
+            if dist > 500 {
+                entry.entity.position.x = -entry.entity.position.x * 0.8
+                entry.entity.position.z = -entry.entity.position.z * 0.8
+            }
+            cloudEntities[i] = entry
+        }
+    }
+    
+    private func updateWaterAndFish() {
+        // Water Bobbing / Waves
+        wavePhase += 0.05
+        if let water = waterEntity {
+            water.position.y = -10.5 + sin(wavePhase) * 0.15
+        }
+        
+        // Fish Swimming
+        if Self.enableUSDZFish {
+            for i in activeFishEntities.indices {
+                let entry = activeFishEntities[i]
+                let time = wavePhase * entry.speed * 20.0
+                let radius: Float = 10.0
+                let newX = entry.center.x + cos(time) * radius
+                let newZ = entry.center.z + sin(time) * radius
+                entry.entity.position = [newX, entry.entity.position.y, newZ]
+                // Point the fish in the direction of movement
+                let dx = -sin(time)
+                let dz = cos(time)
+                entry.entity.orientation = simd_quatf(angle: atan2(dx, dz), axis: [0, 1, 0])
+            }
+        }
+    }
+    
+    private func createFireflies(anchor: AnchorEntity) {
+        let mesh = MeshResource.generateSphere(radius: 0.03)
+        var mat = UnlitMaterial()
+        mat.color = .init(tint: UIColor(red: 0.8, green: 1.0, blue: 0.5, alpha: 1.0))
+        
+        // Reduced from 200 to 20 for 90% efficiency gain
+        for _ in 0..<20 {
+            let firefly = ModelEntity(mesh: mesh, materials: [mat])
+            let x = randomFloat(in: -100...100)
+            let z = randomFloat(in: -100...100)
+            let h = getTerrainHeight(at: [x, 0, z])
+            firefly.position = [x, h + randomFloat(in: 1.0...3.0), z]
             
             anchor.addChild(firefly)
             fireflyEntities.append(firefly)
@@ -633,32 +964,27 @@ class RealitySceneManager: ObservableObject {
         let time = Float(Date().timeIntervalSince1970)
         for (i, firefly) in fireflyEntities.enumerated() {
             let offset = Float(i)
-            let hoverY = sin(time * 2.0 + offset) * 0.01
-            let hoverX = cos(time * 1.5 + offset) * 0.015
-            let hoverZ = sin(time * 1.0 + offset) * 0.015
-            firefly.position += [hoverX, hoverY, hoverZ]
-            
-            // Pulse light
-            if let light = firefly.children.first as? PointLight {
-                light.light.intensity = 150 + sin(time * 4.0 + offset) * 100
-            }
+            firefly.position.y += sin(time * 2.0 + offset) * 0.005
+            firefly.position.x += cos(time * 1.5 + offset) * 0.005
         }
     }
     
     private func startRain() {
         guard rainEntities.isEmpty else { return }
         let rainAnchor = AnchorEntity(world: .zero)
-        let rainMesh = MeshResource.generateBox(size: [0.005, 0.2, 0.005])
-        var rainMat = PhysicallyBasedMaterial()
-        rainMat.baseColor = .init(tint: .white.withAlphaComponent(0.3))
+        rainAnchor.name = "rainRoot"
         
-        for _ in 0..<400 {
+        let rainMesh = MeshResource.generateBox(size: [0.008, 0.25, 0.008])
+        var rainMat = UnlitMaterial()
+        rainMat.color = .init(tint: .white.withAlphaComponent(0.4))
+        
+        // Reduced from 2000 to 200 for 90% efficiency gain
+        for _ in 0..<200 {
             let drop = ModelEntity(mesh: rainMesh, materials: [rainMat])
-            drop.position = [Float.random(in: -20...20), Float.random(in: 0...15), Float.random(in: -20...20)]
+            drop.position = [Float.random(in: -100...100), Float.random(in: 0...20), Float.random(in: -100...100)]
             rainAnchor.addChild(drop)
             rainEntities.append(drop)
         }
-        rainAnchor.name = "rainRoot"
         arView.scene.addAnchor(rainAnchor)
         
         Timer.publish(every: 1/60, on: .main, in: .common).autoconnect().sink { [weak self] _ in
@@ -674,7 +1000,7 @@ class RealitySceneManager: ObservableObject {
     private func updateRain() {
         for drop in rainEntities {
             drop.position.y -= 0.6
-            if drop.position.y < 0 { drop.position.y = 15 }
+            if drop.position.y < 0 { drop.position.y = 20 }
         }
     }
     
@@ -839,9 +1165,9 @@ class RealitySceneManager: ObservableObject {
                 
                 // BOUNDARY REPULSION (Keep on the map)
                 let dCenter = length(currentPos * [1, 0, 1])
-                if dCenter > 16.0 {
+                if dCenter > 320.0 {
                     let toCenter = safeNormalize(SIMD3<Float>(-currentPos.x, 0, -currentPos.z))
-                    desiredDir = safeNormalize(desiredDir + (toCenter * (dCenter - 16.0)))
+                    desiredDir = safeNormalize(desiredDir + (toCenter * (dCenter - 320.0)))
                 }
                 
                 // Apply Smoothed Velocity
@@ -850,8 +1176,11 @@ class RealitySceneManager: ObservableObject {
                 
                 creature.position += locomotionVelocity
                 let th = getTerrainHeight(at: creature.position)
-                // Lift Bubbles 0.45m so he stand 'on' the terrain instead of 'in' it
-                creature.position.y = simd_mix(creature.position.y, th + 0.45, 0.15) 
+                let waterLevel: Float = -9.5
+                // Lift the creature 0.45m so they stand 'on' the terrain, or let them swim half-submerged on the water!
+                let surfaceY = max(th, waterLevel) // Root sits on ground or water surface
+                let mixFactor: Float = (th > waterLevel - 0.1) ? 0.95 : 0.15 // Snap fast on land, smooth on water
+                creature.position.y = simd_mix(creature.position.y, surfaceY, mixFactor) 
                 
                 // ENERGY DECAY: Only when active (Walking or Playing)
                 let locomotionMag = length(locomotionVelocity)
@@ -874,6 +1203,19 @@ class RealitySceneManager: ObservableObject {
                 
                 // WEATHER & ENVIRONMENT TRANSITIONS
                 updateEnvironmentTransitions()
+                
+                // DISTANCE CULLING FOR GRASS & TREES
+                // Only render grass chunks and trees within view/proximity to save thousands of draw calls
+                let camPos = cameraPivot.position
+                for patch in grassPatches {
+                    let dist = length(patch.position - camPos)
+                    patch.isEnabled = dist < 120.0
+                }
+                
+                for tree in natureEntities {
+                    let dist = length(tree.position - camPos)
+                    tree.isEnabled = dist < 200.0
+                }
                 
                 // PUSH-APART: Prevent Bubbles from overlapping whitelist obstacles
                 for obstacle in horizontalObstacles {
@@ -920,13 +1262,17 @@ class RealitySceneManager: ObservableObject {
                     creature.position += nudge
                     pickNewAITarget()
                     stuckFrames = 0
-                    print("🚧 Bubbles was stuck! Nudged and replanned.")
+                    print("🚧 \(creatureModel?.name ?? "The creature") was stuck! Nudged and replanned.")
                 }
                 
-                // Facing
-                if length(locomotionVelocity) > 0.01 && !isSleeping {
-                    let lookRot = simd_quatf(from: [0, 0, 1], to: safeNormalize(locomotionVelocity * [1,0,1]))
-                    creature.orientation = simd_slerp(creature.orientation, lookRot, 0.12)
+                // Facing logic (Smoothly interpolate the angle)
+                if length(locomotionVelocity) > 0.05 && !isSleeping {
+                    let targetAngle = atan2(locomotionVelocity.x, locomotionVelocity.z)
+                    // Shortest path interpolation for angles
+                    var diff = targetAngle - currentFacingAngle
+                    while diff > .pi { diff -= 2 * .pi }
+                    while diff < -.pi { diff += 2 * .pi }
+                    currentFacingAngle += diff * 0.12
                 }
                 
                 animateWaddle(creature, isMoving: true)
@@ -955,19 +1301,34 @@ class RealitySceneManager: ObservableObject {
                     
                     // 2. Boundary Constrain
                     let ballDistFromCenter = length(ball.position * [1, 0, 1])
-                    if ballDistFromCenter > 18.2 {
+                    if ballDistFromCenter > 364.0 {
                         let toCenter = safeNormalize(-ball.position * [1, 0, 1])
                         ball.applyLinearImpulse(toCenter * 0.4, relativeTo: nil)
-                        ball.position.x = simd_clamp(ball.position.x, -18.5, 18.5)
-                        ball.position.z = simd_clamp(ball.position.z, -18.5, 18.5)
+                        ball.position.x = simd_clamp(ball.position.x, -370.0, 370.0)
+                        ball.position.z = simd_clamp(ball.position.z, -370.0, 370.0)
                         
                         // Failsafe: if it tunnels out of bounds
-                        if ballDistFromCenter > 20.0 { ball.position = [0, 5, 0] }
+                        if ballDistFromCenter > 400.0 { ball.position = [0, 5, 0] }
                     }
                     
-                    // 3. Absolute Anti-Tunneling Terrain Clamp
+                    // 3. Absolute Anti-Tunneling Terrain Clamp + Buoyancy
                     let ballTerrainH = getTerrainHeight(at: ball.position)
-                    if ball.position.y < ballTerrainH - 0.25 {
+                    let waterLevel: Float = -9.5
+                    
+                    if ball.position.y < waterLevel {
+                        // Float in water
+                        let depth = waterLevel - ball.position.y
+                        let buoyancy = SIMD3<Float>(0, depth * 4.0, 0)
+                        ball.applyLinearImpulse(buoyancy, relativeTo: nil)
+                        
+                        // Dampen velocity to simulate water drag (3x lateral friction)
+                        if var motion = ball.components[PhysicsMotionComponent.self] {
+                            motion.linearVelocity.x *= 0.76
+                            motion.linearVelocity.z *= 0.76
+                            motion.linearVelocity.y *= 0.92
+                            ball.components[PhysicsMotionComponent.self] = motion
+                        }
+                    } else if ball.position.y < ballTerrainH - 0.25 {
                         ball.position.y = ballTerrainH + 0.5
                         
                         // Neutralize velocity so it doesn't immediately punch back through on next tick
@@ -1153,8 +1514,8 @@ class RealitySceneManager: ObservableObject {
             isChasingBall = false
             updateFacialExpression(.idle)
             
-            // SMART TARGET PICKING: Stay within 15m radius
-            let radius = Float.random(in: 0...15.0)
+            // SMART TARGET PICKING: Stay within 300m radius
+            let radius = Float.random(in: 0...300.0)
             let angle = Float.random(in: 0...(2 * .pi))
             targetPosition = [cos(angle) * radius, 0, sin(angle) * radius]
         }
@@ -1182,24 +1543,66 @@ class RealitySceneManager: ObservableObject {
         let micro = 1.0 + sin(gaitProgress * 5.0) * 0.005
         body.scale = [stretch * micro, squash * micro, stretch * micro]
         
-        // Body Hop
-        let hopAmplitude: Float = isHappyJumping ? 0.12 : 0.05
-        let hop = abs(sin(gaitProgress * 2.0)) * hopAmplitude
-        body.position.y = 0.9 + hop
+        // Determine if swimming
+        let waterLevel: Float = -9.5
+        let isSwimming = terrainH < waterLevel - 0.2
         
         // Diagonal-pair trot
         let limbRest: [SIMD3<Float>] = [
             [-0.35, -0.65, 0.3], [0.35, -0.65, 0.3],
             [-0.3,  -0.65, -0.4], [0.3,  -0.65, -0.4]
         ]
-        for (i, limb) in limbs.enumerated() {
-            let phaseOffset: Float = (i == 0 || i == 3) ? 0 : .pi
-            let phase = gaitProgress * 2.0 + phaseOffset
-            let lift = max(0, sin(phase)) * 0.2
-            let swing = -cos(phase) * 0.18
-            limb.position = [limbRest[i].x, limbRest[i].y + lift, limbRest[i].z + swing]
+        
+        // PADDLE LOGIC (Swimming)
+        if isSwimming {
+            // Half-submerged bobbing
+            let bob = sin(gaitProgress * 1.5) * 0.08
+            body.position.y = 0.3 + bob // Sits deeper in water
+            
+            // Paddle limbs (circular motion)
+            for (i, limb) in limbs.enumerated() {
+                let phaseOffset: Float = (i == 0 || i == 3) ? 0 : .pi
+                let phase = gaitProgress * 1.8 + phaseOffset
+                let pX = sin(phase) * 0.15
+                let pY = cos(phase) * 0.15
+                limb.position = [limbRest[i].x + pX, -0.2 + pY, limbRest[i].z] // Tuck legs up for swimming
+                limb.orientation = simd_quatf(angle: .pi/4, axis: [1,0,0])
+            }
+            creatureRig.position.y = waterLevel
+        } else {
+            // Compute terrain normal and derive tilt from it
+            let eps: Float = 0.4
+            let hL = getTerrainHeight(at: creatureRig.position + [-eps, 0, 0])
+            let hR = getTerrainHeight(at: creatureRig.position + [ eps, 0, 0])
+            let hD = getTerrainHeight(at: creatureRig.position + [0, 0, -eps])
+            let hU = getTerrainHeight(at: creatureRig.position + [0, 0,  eps])
+            // Build the surface normal
+            let terrainNormal = normalize(SIMD3<Float>((hL - hR) / (2 * eps), 1.0, (hD - hU) / (2 * eps)))
+            let tiltQuat = simd_quatf(from: [0, 1, 0], to: terrainNormal)
+            
+            // Final rig orientation = terrain tilt * facing direction
+            let facingRot = simd_quatf(angle: currentFacingAngle, axis: [0, 1, 0])
+            creatureRig.orientation = tiltQuat * facingRot
+                
+                // Body Hop & Animation
+                let hopAmplitude: Float = isHappyJumping ? 0.12 : 0.05
+                let hop = abs(sin(gaitProgress * 2.0)) * hopAmplitude
+                body.position.y = 0.65 + hop // Relative to the tilted rig
+                
+                // Combine sway/jiggle ONLY on the body
+                body.orientation = simd_quatf(angle: sway, axis: [0, 0, 1]) * simd_quatf(angle: jiggle, axis: [1, 0, 0])
+            
+            // Diagonal-pair trot
+            for (i, limb) in limbs.enumerated() {
+                let phaseOffset: Float = (i == 0 || i == 3) ? 0 : .pi
+                let phase = gaitProgress * 2.0 + phaseOffset
+                let lift = max(0, sin(phase)) * 0.2
+                let swing = -cos(phase) * 0.18
+                limb.position = [limbRest[i].x, -0.65 + lift, limbRest[i].z + swing]
+                limb.orientation = simd_quatf(real: 1, imag: .zero)
+            }
+            creatureRig.position.y = terrainH
         }
-        creatureRig.position.y = terrainH
     }
     
     private func animateIdle(_ creatureRig: Entity) {
@@ -1213,8 +1616,21 @@ class RealitySceneManager: ObservableObject {
         body.scale = [1.02 - (pulse * 0.02), pulse, 1.02 - (pulse * 0.02)]
         body.orientation = simd_quatf(angle: sway, axis: [0, 0, 1])
         let terrainH = getTerrainHeight(at: creatureRig.position)
-        creatureRig.position.y = terrainH
-        for limb in limbs { limb.position.y = -0.6 }
+        let waterLevel: Float = -9.5
+        let isSwimming = terrainH < waterLevel - 0.2
+        
+        if isSwimming {
+            let bob = sin(idleProgress * 0.8) * 0.05
+            body.position.y = 0.3 + bob
+            creatureRig.position.y = waterLevel
+            for (i, limb) in limbs.enumerated() { 
+                limb.position.y = -0.2 + sin(idleProgress + Float(i)) * 0.05 
+            }
+        } else {
+            body.position.y = 0.65
+            creatureRig.position.y = terrainH
+            for limb in limbs { limb.position.y = -0.65 }
+        }
     }
     
     // TEXTURE GENERATORS
@@ -1228,21 +1644,164 @@ class RealitySceneManager: ObservableObject {
         return try! TextureResource(image: renderer.cgImage!, options: .init(semantic: .color))
     }
     
-    private func generateTiledGrassTexture() -> TextureResource {
-        let size = CGSize(width: 512, height: 512)
-        let renderer = ImageRenderer(content:
-                                        ZStack {
-            Color(red: 0.2, green: 0.5, blue: 0.15)
-            ForEach(0..<200) { _ in
-                Circle()
-                    .fill(Color(red: 0.25, green: 0.55, blue: 0.2).opacity(0.3))
-                    .frame(width: CGFloat.random(in: 4...12))
-                    .position(x: CGFloat.random(in: 0...512), y: CGFloat.random(in: 0...512))
-            }
+    private func loadTexture(at path: String) -> TextureResource? {
+        // 1. Try Bundle (for when assets are added to project)
+        let filename = URL(fileURLWithPath: path).lastPathComponent
+        if let bundleURL = Bundle.main.url(forResource: filename, withExtension: nil),
+           let tex = try? TextureResource.load(contentsOf: bundleURL) {
+            return tex
         }
+        
+        // 2. Try Absolute Path (Dev environment/Simulator)
+        if let image = UIImage(contentsOfFile: path),
+           let cgImage = image.cgImage {
+            return try? TextureResource(image: cgImage, options: .init(semantic: .color))
+        }
+        
+        return nil
+    }
+    
+    private func generateTiledGrassTexture() -> TextureResource {
+        let size = CGSize(width: 1024, height: 1024)
+        let renderer = ImageRenderer(content:
+            ZStack {
+                Color(red: 0.1, green: 0.35, blue: 0.1) // Lush green soil base
+                
+                // 8000 blades for extreme density
+                ForEach(0..<8000) { i in
+                    let x = CGFloat.random(in: 0...1024)
+                    let y = CGFloat.random(in: 0...1024)
+                    let height = CGFloat.random(in: 8...24)
+                    let width = CGFloat.random(in: 1...3)
+                    let angle = Double.random(in: -20...20)
+                    
+                    // Varying greens for realism
+                    let greenVar = Double.random(in: 0.3...0.7)
+                    let color = Color(red: greenVar * 0.4, green: greenVar, blue: greenVar * 0.2)
+                    
+                    Rectangle()
+                        .fill(color)
+                        .frame(width: width, height: height)
+                        .rotationEffect(.degrees(angle))
+                        .offset(x: x - 512, y: y - 512)
+                        .shadow(color: .black.opacity(0.3), radius: 1, x: 1, y: 1) // Micro-shadows for depth
+                }
+                
+                // Add some clovers/flowers
+                ForEach(0..<200) { _ in
+                    Circle()
+                        .fill(Color.white.opacity(0.8))
+                        .frame(width: 4, height: 4)
+                        .position(x: .random(in: 0...1024), y: .random(in: 0...1024))
+                }
+            }
             .frame(width: size.width, height: size.height)
         )
-        return try! TextureResource(image: renderer.cgImage!, options: .init(semantic: .color))
+        if let cgImage = renderer.cgImage {
+            return try! TextureResource(image: cgImage, options: .init(semantic: .color))
+        }
+        return generateSkyGradientTexture()
+    }
+    
+    private func generateProceduralSky() -> TextureResource {
+        let size = CGSize(width: 1024, height: 1024)
+        let renderer = ImageRenderer(content:
+            ZStack {
+                LinearGradient(colors: [.blue, .cyan, .white], startPoint: .top, endPoint: .bottom)
+                
+                // Procedural Cloud Puffs
+                ForEach(0..<20) { _ in
+                    Circle()
+                        .fill(Color.white.opacity(0.3))
+                        .frame(width: CGFloat.random(in: 100...300), height: CGFloat.random(in: 50...150))
+                        .blur(radius: 40)
+                        .position(x: .random(in: 0...1024), y: .random(in: 0...400))
+                }
+            }
+            .frame(width: size.width, height: size.height)
+        )
+        if let cgImage = renderer.cgImage {
+            return try! TextureResource(image: cgImage, options: .init(semantic: .color))
+        }
+        return generateSkyGradientTexture()
+    }
+    
+    private func generateGridGrassPatch(count: Int, size: Float, centerX: Float, centerZ: Float) -> ModelEntity? {
+        var desc = MeshDescriptor(name: "GrassPatch_\(centerX)_\(centerZ)")
+        var positions: [SIMD3<Float>] = []
+        var indices: [UInt32] = []
+        var normals: [SIMD3<Float>] = []
+        
+        let halfSize = size / 2.0
+        
+        for i in 0..<count {
+            // Square distribution
+            let localX = randomFloat(in: -halfSize...halfSize)
+            let localZ = randomFloat(in: -halfSize...halfSize)
+            
+            // Circular mask so the global shape remains a circle
+            let worldX = centerX + localX
+            let worldZ = centerZ + localZ
+            if length(SIMD2<Float>(worldX, worldZ)) > 200.0 { continue }
+            
+            let y = getTerrainHeight(at: [worldX, 0, worldZ])
+            
+            if y < -8.0 { continue } // Keep grass off the sandy beach
+            
+            let height = randomFloat(in: 0.1...0.25)
+            let width = Float(0.002) // 1px needle look
+            let angle = randomFloat(in: 0...Float.pi)
+            
+            let vIndex = UInt32(positions.count)
+            
+            let cosA = cos(angle) * width
+            let sinA = sin(angle) * width
+            
+            // Straight Line Quad (in local space)
+            let p1 = SIMD3<Float>(localX - cosA, y, localZ - sinA)
+            let p2 = SIMD3<Float>(localX + cosA, y, localZ + sinA)
+            let p3 = SIMD3<Float>(localX + cosA, y + height, localZ + sinA)
+            let p4 = SIMD3<Float>(localX - cosA, y + height, localZ - sinA)
+            
+            positions.append(contentsOf: [p1, p2, p3, p4])
+            normals.append(contentsOf: [[0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0]])
+            
+            indices.append(contentsOf: [vIndex, vIndex + 1, vIndex + 2, vIndex, vIndex + 2, vIndex + 3])
+        }
+        
+        if positions.isEmpty { return nil }
+        
+        desc.positions = MeshBuffer(positions)
+        desc.primitives = .triangles(indices)
+        desc.normals = MeshBuffer(normals)
+        
+        guard let mesh = try? MeshResource.generate(from: [desc]) else { return nil }
+        
+        var mat = PhysicallyBasedMaterial()
+        mat.baseColor = .init(tint: .init(red: 0.4, green: 0.8, blue: 0.2, alpha: 1.0)) // Vibrant 1px green
+        mat.roughness = 1.0
+        mat.specular = .init(floatLiteral: 0.0)
+        
+        return ModelEntity(mesh: mesh, materials: [mat])
+    }
+    
+    private func setupWater(anchor: Entity, level: Float) {
+        // Box prevents RealityKit culling transparent single-sided planes
+        let waterMesh = MeshResource.generateBox(width: 2000, height: 2.0, depth: 2000)
+        
+        var waterMat = PhysicallyBasedMaterial()
+        // Caribbean blue with high specularity — makes it look wet and reflective
+        waterMat.baseColor = .init(tint: UIColor(red: 0.02, green: 0.55, blue: 0.78, alpha: 1.0))
+        waterMat.roughness = .init(floatLiteral: 0.05)   // Almost mirror-smooth
+        waterMat.metallic  = .init(floatLiteral: 0.15)   // Slight metallic sheen for sky reflection
+        waterMat.clearcoat = .init(floatLiteral: 1.0)    // Glass-like top coat
+        waterMat.clearcoatRoughness = .init(floatLiteral: 0.02)
+        waterMat.blending  = .transparent(opacity: .init(floatLiteral: 0.88))
+        
+        let waterEntity = ModelEntity(mesh: waterMesh, materials: [waterMat])
+        waterEntity.position.y = -10.5  // Top surface sits at -9.5
+        anchor.addChild(waterEntity)
+        self.waterEntity = waterEntity
     }
     
     private func generatePastelGradientTexture() -> TextureResource {
@@ -1250,6 +1809,27 @@ class RealitySceneManager: ObservableObject {
         let renderer = ImageRenderer(content:
                                         Rectangle()
             .fill(LinearGradient(colors: [Color(red: 0.7, green: 0.85, blue: 1.0), Color(red: 1.0, green: 0.75, blue: 0.85)], startPoint: .top, endPoint: .bottom))
+            .frame(width: size.width, height: size.height)
+        )
+        return try! TextureResource(image: renderer.cgImage!, options: .init(semantic: .color))
+    }
+    
+    private func generateElevationTexture() -> TextureResource {
+        let size = CGSize(width: 8, height: 512)
+        let renderer = ImageRenderer(content:
+            LinearGradient(
+                stops: [
+                    .init(color: Color(red: 0.85, green: 0.78, blue: 0.58), location: 0.0),   // Deep sandy shore
+                    .init(color: Color(red: 0.92, green: 0.86, blue: 0.62), location: 0.20),  // Sandy beach
+                    .init(color: Color(red: 0.55, green: 0.72, blue: 0.30), location: 0.25),  // Grass edge fade-in
+                    .init(color: Color(red: 0.25, green: 0.58, blue: 0.18), location: 0.40),  // Lush green grass
+                    .init(color: Color(red: 0.18, green: 0.52, blue: 0.14), location: 0.65),  // Deeper green
+                    .init(color: Color(red: 0.28, green: 0.45, blue: 0.18), location: 0.85),  // Hilltop with slight olive tone
+                    .init(color: Color(red: 0.38, green: 0.30, blue: 0.22), location: 1.0)    // Exposed rock at peaks
+                ],
+                startPoint: .bottom,
+                endPoint: .top
+            )
             .frame(width: size.width, height: size.height)
         )
         return try! TextureResource(image: renderer.cgImage!, options: .init(semantic: .color))
@@ -1449,6 +2029,7 @@ class RealitySceneManager: ObservableObject {
         currentWindPhase += deltaTime * currentWindFrequency
         
         for tree in natureEntities {
+            if !tree.isEnabled { continue }
             // Use spatial offset (position.x) so trees don't all sway in perfect unison
             let sway = sin(currentWindPhase + tree.position.x) * currentWindIntensity
             tree.orientation = simd_quatf(angle: sway, axis: [1, 0, 1])
@@ -1478,9 +2059,22 @@ class RealitySceneManager: ObservableObject {
     
     // TERRAIN ENGINE HELPERS
     private func getTerrainHeight(at position: SIMD3<Float>) -> Float {
-        let value = noise.value(atPosition: [position.x * 0.1, position.z * 0.1])
-        // Soft rolling hills
-        return Float(value) * 2.5
+        let value = noise.value(atPosition: [position.x * 0.05, position.z * 0.05])
+        var h = Float(value) * 15.0
+        
+        // Island Falloff: Create a circular island effect that tapers into the water
+        let dist = length(position * [1, 0, 1])
+        let maxRadius: Float = 360.0
+        let falloffStart: Float = 240.0 // Taper begins 240m from center
+        
+        if dist > falloffStart {
+            let t = min(1.0, (dist - falloffStart) / (maxRadius - falloffStart))
+            let multiplier = 1.0 - (t * t) // Quadratic curve for a natural look
+            // Taper down towards -15.0 (water level is -9.5)
+            h = (h + 15.0) * multiplier - 15.0
+        }
+        
+        return h
     }
     
     private func generateDirtFoundation(width: Float, depth: Float, segments: Int, baseDepth: Float) -> MeshResource {
@@ -1499,7 +2093,7 @@ class RealitySceneManager: ObservableObject {
                 let xPos = Float(x) * stepX - (width / 2)
                 let zPos = Float(z) * stepZ - (depth / 2)
                 let yPos = getTerrainHeight(at: [xPos, 0, zPos])
-                topVerts.append([xPos, yPos, zPos])
+                topVerts.append([xPos, yPos - 0.11, zPos]) // Shifted slightly more to prevent z-fighting
             }
         }
         
@@ -1510,12 +2104,13 @@ class RealitySceneManager: ObservableObject {
             return topVerts[idx].y
         }
         
-        // Helper to add a quad
-        func addQuad(p1: SIMD3<Float>, p2: SIMD3<Float>, p3: SIMD3<Float>, p4: SIMD3<Float>, u: Float) {
+        // Helper to add a quad with tiling UVs
+        func addQuad(p1: SIMD3<Float>, p2: SIMD3<Float>, p3: SIMD3<Float>, p4: SIMD3<Float>, u: Float, vTop: Float, vBottom: Float) {
             let startIdx = UInt32(positions.count)
+            let uWidth: Float = 0.25 // Texture density
             positions.append(contentsOf: [p1, p2, p3, p4])
             normals.append(contentsOf: [normalize(cross(p2-p1, p3-p1)), normalize(cross(p2-p1, p3-p1)), normalize(cross(p2-p1, p3-p1)), normalize(cross(p2-p1, p3-p1))])
-            uvs.append(contentsOf: [[u, 0], [u + 0.1, 0], [u + 0.1, 1], [u, 1]])
+            uvs.append(contentsOf: [[u, vBottom], [u + uWidth, vBottom], [u + uWidth, vTop], [u, vTop]])
             indices.append(contentsOf: [startIdx, startIdx+1, startIdx+2, startIdx, startIdx+2, startIdx+3])
         }
         
@@ -1527,12 +2122,12 @@ class RealitySceneManager: ObservableObject {
             // West (x=0)
             let wY1 = wallTopYForIndex(0, z)
             let wY2 = wallTopYForIndex(0, z+1)
-            addQuad(p1: [-width/2, -baseDepth, z1], p2: [-width/2, -baseDepth, z2], p3: [-width/2, wY2, z2], p4: [-width/2, wY1, z1], u: Float(z)/Float(segments))
+            addQuad(p1: [-width/2, -baseDepth, z1], p2: [-width/2, -baseDepth, z2], p3: [-width/2, wY2, z2], p4: [-width/2, wY1, z1], u: Float(z) * (stepZ / 4.0), vTop: wY1 / 4.0, vBottom: -baseDepth / 4.0)
             
             // East (x=segments)
             let eY1 = wallTopYForIndex(segments, z)
             let eY2 = wallTopYForIndex(segments, z+1)
-            addQuad(p1: [width/2, -baseDepth, z2], p2: [width/2, -baseDepth, z1], p3: [width/2, eY1, z1], p4: [width/2, eY2, z2], u: Float(z)/Float(segments))
+            addQuad(p1: [width/2, -baseDepth, z2], p2: [width/2, -baseDepth, z1], p3: [width/2, eY1, z1], p4: [width/2, eY2, z2], u: Float(z) * (stepZ / 4.0), vTop: eY1 / 4.0, vBottom: -baseDepth / 4.0)
         }
         
         // North & South Walls
@@ -1543,12 +2138,12 @@ class RealitySceneManager: ObservableObject {
             // South (z=0)
             let sY1 = wallTopYForIndex(x, 0)
             let sY2 = wallTopYForIndex(x+1, 0)
-            addQuad(p1: [x2, -baseDepth, -width/2], p2: [x1, -baseDepth, -width/2], p3: [x1, sY1, -width/2], p4: [x2, sY2, -width/2], u: Float(x)/Float(segments))
+            addQuad(p1: [x2, -baseDepth, -width/2], p2: [x1, -baseDepth, -width/2], p3: [x1, sY1, -width/2], p4: [x2, sY2, -width/2], u: Float(x) * (stepX / 4.0), vTop: sY1 / 4.0, vBottom: -baseDepth / 4.0)
             
             // North (z=segments)
             let nY1 = wallTopYForIndex(x, segments)
             let nY2 = wallTopYForIndex(x+1, segments)
-            addQuad(p1: [x1, -baseDepth, width/2], p2: [x2, -baseDepth, width/2], p3: [x2, nY2, width/2], p4: [x1, nY1, width/2], u: Float(x)/Float(segments))
+            addQuad(p1: [x1, -baseDepth, width/2], p2: [x2, -baseDepth, width/2], p3: [x2, nY2, width/2], p4: [x1, nY1, width/2], u: Float(x) * (stepX / 4.0), vTop: nY1 / 4.0, vBottom: -baseDepth / 4.0)
         }
         
         // 3. Bottom Face
@@ -1570,6 +2165,7 @@ class RealitySceneManager: ObservableObject {
     private func generateHillMesh(width: Float, depth: Float, segments: Int) -> ModelEntity {
         var positions: [SIMD3<Float>] = []
         var normals: [SIMD3<Float>] = []
+        var uvs: [SIMD2<Float>] = []
         var indices: [UInt32] = []
         
         let stepX = width / Float(segments)
@@ -1581,6 +2177,10 @@ class RealitySceneManager: ObservableObject {
                 let zPos = Float(z) * stepZ - (depth / 2)
                 let yPos = getTerrainHeight(at: [xPos, 0, zPos])
                 positions.append([xPos, yPos, zPos])
+                
+                // Elevation mapping for 1D texture gradient (-15m to 15m mapped to 0.0 to 1.0)
+                let vCoord = min(max((yPos + 15.0) / 30.0, 0.0), 1.0)
+                uvs.append([0.5, vCoord])
                 
                 // Calculate accurate normal via gradient sampling
                 let eps: Float = 0.1
@@ -1605,45 +2205,22 @@ class RealitySceneManager: ObservableObject {
         var descriptor = MeshDescriptor()
         descriptor.positions = MeshBuffer(positions)
         descriptor.normals = MeshBuffer(normals)
+        descriptor.textureCoordinates = MeshBuffer(uvs)
         descriptor.primitives = .triangles(indices)
         
         let mesh = try! MeshResource.generate(from: [descriptor])
         let entity = ModelEntity(mesh: mesh)
         
-        // DYNAMIC RAMP COLLISION: iOS 15+ Compatible Ground Grid
-        let patches = 32
-        let pSize = width / Float(patches)
+        // PIXEL-PERFECT TERRAIN COLLISION: iOS 15+ Static Mesh
         let groundCollisionFilter = CollisionFilter(group: groundGroup, mask: itemGroup)
         
-        let patchShape = ShapeResource.generateBox(width: pSize, height: 0.2, depth: pSize)
-        let patchBody = PhysicsBodyComponent(mode: .static)
-        
-        for iz in 0..<patches {
-            for ix in 0..<patches {
-                let xPos = Float(ix) * pSize - (width / 2) + (pSize / 2)
-                let zPos = Float(iz) * pSize - (depth / 2) + (pSize / 2)
-                let yPos = getTerrainHeight(at: [xPos, 0, zPos])
-                
-                // Sample surrounding height to compute true terrain normal for this tile
-                let eps: Float = 0.5 // Wider sample for a smoother curve
-                let hX = getTerrainHeight(at: [xPos + eps, 0, zPos]) - getTerrainHeight(at: [xPos - eps, 0, zPos])
-                let hZ = getTerrainHeight(at: [xPos, 0, zPos + eps]) - getTerrainHeight(at: [xPos, 0, zPos - eps])
-                let normal = normalize(SIMD3<Float>(-(hX / (2 * eps)), 1.0, -(hZ / (2 * eps))))
-                
-                let patch = Entity()
-                patch.components.set(CollisionComponent(shapes: [patchShape], filter: groundCollisionFilter))
-                patch.components.set(patchBody)
-                patch.position = [xPos, yPos - 0.1, zPos]
-                
-                // Tilt the physics bounding box to seamlessly match the hill's gradient!
-                let up = SIMD3<Float>(0, 1, 0)
-                let axis = cross(up, normal)
-                let angle = acos(dot(up, normal))
-                if length(axis) > 0.001 {
-                    patch.orientation = simd_quatf(angle: angle, axis: normalize(axis))
-                }
-                
-                entity.addChild(patch)
+        Task { @MainActor in
+            do {
+                let shape = try await ShapeResource.generateStaticMesh(from: mesh)
+                entity.components.set(CollisionComponent(shapes: [shape], filter: groundCollisionFilter))
+                entity.components.set(PhysicsBodyComponent(mode: .static))
+            } catch {
+                print("Failed to generate static mesh collision for terrain: \(error)")
             }
         }
         
@@ -1707,7 +2284,7 @@ class RealitySceneManager: ObservableObject {
     
     // DEBUG HELPERS
     private func performStuckDiagnostic(currentPos: SIMD3<Float>, targetPos: SIMD3<Float>) {
-        print("--- 🕵️ BUBBLES STUCK DIAGNOSTICS ---")
+        print("--- 🕵️ CREATURE STUCK DIAGNOSTICS ---")
         print("Distance to Target: \(length(targetPos - currentPos))m")
         
         // 1. Raycast Sweep
@@ -1794,37 +2371,33 @@ class RealitySceneManager: ObservableObject {
     }
     
     private func getPaletteForMood() -> [UIColor] {
-        // DEFAULT (Happy) — matches app icon: sky-blue left, soft lavender-pink right, white highlight
-        var colors = [
-            UIColor(red: 0.55, green: 0.80, blue: 1.00, alpha: 1.0), // Pastel sky-blue (icon left side)
-            UIColor(red: 0.85, green: 0.65, blue: 0.95, alpha: 1.0), // Soft lavender-pink (icon right side)
-            UIColor(red: 1.00, green: 0.95, blue: 1.00, alpha: 1.0)  // Near-white highlight
-        ]
-        
-        if currentNeeds.happiness < 0.4 {
-            // Sad Palette: Deep Rainy Grey & Desaturated Teal
-            colors = [
-                UIColor(red: 0.4, green: 0.45, blue: 0.5, alpha: 1.0),
-                UIColor(red: 0.2, green: 0.4, blue: 0.4, alpha: 1.0),
-                UIColor(red: 0.1, green: 0.2, blue: 0.2, alpha: 1.0)
-            ]
-        } else if currentNeeds.hunger < 0.4 {
-            // Hungry Palette: Sallow Lime & Pale Mustard
-            colors = [
-                UIColor(red: 0.7, green: 0.9, blue: 0.3, alpha: 1.0),
-                UIColor(red: 0.9, green: 0.8, blue: 0.2, alpha: 1.0),
-                UIColor(red: 1.0, green: 1.0, blue: 0.8, alpha: 1.0)
-            ]
-        } else if currentNeeds.energy < 0.4 {
-            // Tired Palette: Dreamy Lavender & Midnight Indigo
-            colors = [
-                UIColor(red: 0.7, green: 0.5, blue: 0.9, alpha: 1.0),
-                UIColor(red: 0.2, green: 0.2, blue: 0.5, alpha: 1.0),
-                UIColor(red: 0.1, green: 0.1, blue: 0.3, alpha: 1.0)
-            ]
+        if let creature = creatureModel {
+            var colors: [UIColor] = []
+            
+            // Brightness dims if sad or tired
+            let brightness: CGFloat = (currentNeeds.happiness < 0.4 || currentNeeds.energy < 0.4) ? 0.5 : 0.9
+            
+            colors.append(UIColor(hue: creature.hue / 360.0, saturation: 0.6, brightness: brightness, alpha: 1.0))
+            if let hue2 = creature.hue2 {
+                colors.append(UIColor(hue: hue2 / 360.0, saturation: 0.6, brightness: brightness, alpha: 1.0))
+            }
+            if let hue3 = creature.hue3 {
+                colors.append(UIColor(hue: hue3 / 360.0, saturation: 0.6, brightness: brightness, alpha: 1.0))
+            }
+            
+            // If they only picked 1 color, make it a 3-stop solid gradient to satisfy the generator
+            if colors.count == 1 {
+                return [colors[0], colors[0], colors[0]]
+            }
+            return colors
         }
         
-        return colors
+        // Fallback Palette
+        return [
+            UIColor(red: 0.55, green: 0.80, blue: 1.00, alpha: 1.0),
+            UIColor(red: 0.85, green: 0.65, blue: 0.95, alpha: 1.0),
+            UIColor(red: 1.00, green: 0.95, blue: 1.00, alpha: 1.0)
+        ]
     }
     
     private func generateGummyTextureResource(colors: [UIColor]) -> TextureResource? {
@@ -1865,9 +2438,9 @@ class RealitySceneManager: ObservableObject {
             ctx.cgContext.setFillColor(blushColor)
             if happiness > 0.2 {
                 ctx.cgContext.setShadow(offset: .zero, blur: 20, color: blushColor)
-                // Centered around 128 (U=0.25) which is the Sphere's Forward (Z+)
-                ctx.cgContext.fillEllipse(in: CGRect(x: 52, y: 240, width: 60, height: 40))
-                ctx.cgContext.fillEllipse(in: CGRect(x: 144, y: 240, width: 60, height: 40))
+                // Centered around 384 (U=0.75) which is the Sphere's Front (Z+)
+                ctx.cgContext.fillEllipse(in: CGRect(x: 52 + 256, y: 240, width: 60, height: 40))
+                ctx.cgContext.fillEllipse(in: CGRect(x: 144 + 256, y: 240, width: 60, height: 40))
             }
         }
         
@@ -1883,13 +2456,13 @@ class RealitySceneManager: ObservableObject {
         var indices: [UInt32] = []
         var normals: [SIMD3<Float>] = []
         
-        let bladeCount = 312500 // 312k blades = 2,500,000 vertices. Refined Lushness.
+        let bladeCount = 500000 // Increased count, but spread over a much larger area
         let w: Float = 0.002 // Needle thin
         let h_base: Float = 0.25 // Slightly shorter for "velvet" feel
         
         for _ in 0..<bladeCount {
-            let x = Float.random(in: -19.5...19.5)
-            let z = Float.random(in: -19.5...19.5)
+            let x = Float.random(in: -390.0...390.0)
+            let z = Float.random(in: -390.0...390.0)
             let y = getTerrainHeight(at: [x, 0, z])
             let baseIdx = UInt32(positions.count)
             
@@ -1942,12 +2515,19 @@ class RealitySceneManager: ObservableObject {
         
         // Wildflowers (Added to tracking for foraging AI)
         let flowerMesh = MeshResource.generateSphere(radius: 0.1)
-        for _ in 0..<80 {
-            let x = Float.random(in: -16...16)
-            let z = Float.random(in: -16...16)
+        for _ in 0..<1500 { // TRIPLED THE DENSITY for tropical lushness
+            let x = Float.random(in: -320...320)
+            let z = Float.random(in: -320...320)
             let h = getTerrainHeight(at: [x, 0, z])
             var fMat = PhysicallyBasedMaterial()
-            fMat.baseColor = .init(tint: [.systemYellow, .systemPink, .white].randomElement()!)
+            fMat.baseColor = .init(tint: [
+                UIColor.systemPink, 
+                UIColor.systemYellow, 
+                UIColor.systemOrange, 
+                UIColor.systemPurple,
+                UIColor.systemCyan,
+                UIColor.white
+            ].randomElement()!)
             let flower = ModelEntity(mesh: flowerMesh, materials: [fMat])
             flower.position = [x, h + 0.05, z]
             // Ensure flowers have NO collision so Bubbles flies right through them
@@ -1997,7 +2577,11 @@ class RealitySceneManager: ObservableObject {
     
     func commandSleep() {
         isSleeping = true
-        seekShelter() // Reuse shelter logic to find a tree
+        currentObjective = .seekSleep
+        // Sleep in place
+        if let pos = creatureEntity?.position(relativeTo: nil) {
+            self.targetPosition = [pos.x, 0, pos.z]
+        }
         updateFacialExpression(.sleepy)
     }
     
@@ -2031,7 +2615,7 @@ class RealitySceneManager: ObservableObject {
         let musings: [String]
         let personality = self.creatureModel?.personality ?? .curious
         switch personality {
-        case .philosophical: musings = ["Why do bubbles float? Why don't we sink?", "Are clouds just giant bubbles of water?"]
+        case .philosophical: musings = ["Why do I float? Why don't I sink?", "Are clouds just giant blobs of water?"]
         case .cynical: musings = ["The grass is always greener on the other side of the AR plane.", "Another day, another waddle."]
         case .joyous: musings = ["I love the way the wind tickles my edges!", "Today is the best day ever!"]
         case .sleepy: musings = ["I could go for a 100-year nap.", "Everything is so... soft."]
@@ -2044,43 +2628,21 @@ class RealitySceneManager: ObservableObject {
     }
     
     // SPEECH & CONVERSATION ENGINE
-    func processSpeech(_ transcript: String) {
+    func processSpeech(text input: String, response: String) {
         guard let model = creatureModel else { return }
-        let input = transcript.lowercased()
+        let lowerInput = input.lowercased()
         
-        var response = ""
         let personality = model.personality ?? .curious
         
-        // Contextual Keywords
-        if input.contains("hello") || input.contains("hi") || input.contains("bubbles") {
-            switch personality {
-            case .joyous: response = "HI!! I'm so happy you're here!"
-            case .cynical: response = "Oh, it's you again. Hello."
-            case .philosophical: response = "Greetings. In this vast world, we meet again."
-            case .sleepy: response = "zZz... hi... can I sleep now?"
-            case .curious: response = "Ooo! Hello! What's that in your hand?"
-            }
-        } else if input.contains("food") || input.contains("hungry") || input.contains("eat") {
-             response = "Mmm... food? I love pellets!"
+        // Contextual side effects (actions triggered by keywords)
+        if lowerInput.contains("food") || lowerInput.contains("hungry") || lowerInput.contains("eat") {
              currentObjective = .seekFood
-        } else if input.contains("play") || input.contains("ball") {
-             response = "Yay! Let's play!"
+        } else if lowerInput.contains("play") || lowerInput.contains("ball") {
              currentObjective = .play
-        } else if input.contains("sleep") || input.contains("tired") || input.contains("night") {
-             response = "Goodnight... Zzz..."
+        } else if lowerInput.contains("sleep") || lowerInput.contains("tired") || lowerInput.contains("night") {
              commandSleep()
-        } else if input.contains("wake") || input.contains("morning") {
-             response = "I'm up! I'm up!"
+        } else if lowerInput.contains("wake") || lowerInput.contains("morning") {
              wakeUp()
-        } else {
-            // Default sentient musings if no keyword hit
-            let musings: [String] = [
-                "I was just thinking about that one cloud...",
-                "The AR floor is quite flat today, isn't it?",
-                "Do you ever wonder if we're in a simulation?",
-                "I like the way you talk. It's rumbly."
-            ]
-            response = musings.randomElement() ?? "..."
         }
         
         spawnSpeechBubble(text: response)
@@ -2093,38 +2655,63 @@ class RealitySceneManager: ObservableObject {
         
         let container = Entity()
         
-        // Glassmorphic Backing
-        let width = Float(text.count) * 0.1 + 0.5
-        let bgMesh = MeshResource.generateBox(width: width, height: 0.45, depth: 0.01, cornerRadius: 0.22)
-        var bgMat = PhysicallyBasedMaterial()
-        bgMat.baseColor = .init(tint: .white.withAlphaComponent(0.6))
-        bgMat.blending = .transparent(opacity: 0.6)
-        bgMat.roughness = 0.1
+        // Cartoon Style Solid Backing
+        let maxWidth2: Float = 1.5
+        let w = min(Float(text.count) * 0.08 + 0.5, maxWidth2)
+        // Approximate height based on characters
+        let h: Float = Float(text.count) > 30 ? 0.8 : 0.45
+        let bgMesh = MeshResource.generateBox(width: w, height: h, depth: 0.04, cornerRadius: 0.22)
+        let bgMat = UnlitMaterial(color: .white)
         let bg = ModelEntity(mesh: bgMesh, materials: [bgMat])
         container.addChild(bg)
         
-        // Text
-        let textMesh = MeshResource.generateText(text, extrusionDepth: 0.02, font: .systemFont(ofSize: 0.14, weight: .black), containerFrame: .zero, alignment: .center, lineBreakMode: .byWordWrapping)
-        var textMat = UnlitMaterial()
-        textMat.color = .init(tint: .black)
+        // Cartoon Tail (Points down to the creature)
+        let tailMesh = MeshResource.generateCone(height: 0.2, radius: 0.1)
+        let tail = ModelEntity(mesh: tailMesh, materials: [bgMat])
+        // Rotate 180 degrees so the point faces downwards
+        tail.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])
+        // Position at the bottom of the box, shifted slightly left for dynamic look
+        let tailX = w > 0.8 ? -w / 4.0 : 0.0
+        tail.position = [tailX, -h/2.0 - 0.08, 0]
+        container.addChild(tail)
+        
+        // Text Wrapping Fix
+        // Limit width to 1.5 meters max, and wrap to new lines
+        let maxWidth: Float = 1.5
+        let bubbleWidth = min(Float(text.count) * 0.08 + 0.5, maxWidth)
+        let containerFrame = CGRect(x: -CGFloat(bubbleWidth)/2.0, y: -0.2, width: CGFloat(bubbleWidth), height: 1.0)
+        
+        let textMesh = MeshResource.generateText(text, extrusionDepth: 0.02, font: .systemFont(ofSize: 0.14, weight: .black), containerFrame: containerFrame, alignment: .center, lineBreakMode: .byWordWrapping)
+        let textMat = UnlitMaterial(color: .black)
         let textEntity = ModelEntity(mesh: textMesh, materials: [textMat])
         
         // Center text
         let bounds = textEntity.visualBounds(relativeTo: nil)
-        textEntity.position = [-bounds.center.x, -bounds.center.y, 0.02]
+        textEntity.position = [-bounds.center.x, -bounds.center.y, 0.03]
         container.addChild(textEntity)
         
         // Position above creature
         container.position = [0, 1.8, 0]
         
+        // Pop-in Animation
+        container.transform.scale = [0.01, 0.01, 0.01]
+        var targetTransform = container.transform
+        targetTransform.scale = [1, 1, 1]
+        container.move(to: targetTransform, relativeTo: container.parent, duration: 0.3, timingFunction: .easeOut)
+        
         // Link to creature for movement tracking
         creature.addChild(container)
         speechBubbleEntity = container
         
-        // Auto-dismiss
+        // Auto-dismiss with pop-out shrink animation
         DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
             if self?.speechBubbleEntity == container {
-                container.removeFromParent()
+                var shrink = container.transform
+                shrink.scale = [0.01, 0.01, 0.01]
+                container.move(to: shrink, relativeTo: container.parent, duration: 0.2, timingFunction: .easeIn)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    container.removeFromParent()
+                }
             }
         }
     }
@@ -2200,4 +2787,139 @@ extension Entity {
         self.addChild(child)
         return self
     }
+}
+
+class PiPManager: NSObject, ObservableObject, AVPictureInPictureControllerDelegate {
+    static let shared = PiPManager()
+    
+    private var pipController: AVPictureInPictureController?
+    private var playerLayer: AVPlayerLayer?
+    private var sampleBufferLayer: AVSampleBufferDisplayLayer?
+    
+    // We'll use this to "render" the RealityKit view into PiP
+    private var displayLink: CADisplayLink?
+    private weak var arView: ARView?
+    
+    @Published var isPiPActive = false
+    
+    func setupPiP(with arView: ARView) {
+        self.arView = arView
+        
+        // 1. Create a Sample Buffer Display Layer
+        let sampleLayer = AVSampleBufferDisplayLayer()
+        sampleLayer.videoGravity = .resizeAspectFill
+        self.sampleBufferLayer = sampleLayer
+        
+        // 2. Create the PiP Controller with the sample buffer layer
+        let contentSource = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: sampleLayer, playbackDelegate: self)
+        let controller = AVPictureInPictureController(contentSource: contentSource)
+        controller.delegate = self
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
+        self.pipController = controller
+        
+        // 3. Setup DisplayLink to capture frames
+        setupDisplayLink()
+    }
+    
+    private func setupDisplayLink() {
+        displayLink = CADisplayLink(target: self, selector: #selector(captureFrame))
+        displayLink?.preferredFramesPerSecond = 20 // 20 FPS is plenty for a small PiP window
+        displayLink?.add(to: .main, forMode: .common)
+    }
+    
+    @objc private func captureFrame() {
+        guard let arView = arView, let sampleLayer = sampleBufferLayer, pipController?.isPictureInPictureActive == true else { return }
+        
+        // Performance: Don't capture if not active
+        if !isPiPActive { return }
+        
+        // Capture the ARView as an image
+        UIGraphicsBeginImageContextWithOptions(arView.bounds.size, true, 1.0)
+        arView.drawHierarchy(in: arView.bounds, afterScreenUpdates: false)
+        let image = UIGraphicsGetImageFromCurrentImageContext()
+        UIGraphicsEndImageContext()
+        
+        guard let cgImage = image?.cgImage else { return }
+        
+        // Convert CGImage to CMSampleBuffer
+        if let buffer = createSampleBuffer(from: cgImage) {
+            sampleLayer.enqueue(buffer)
+        }
+    }
+    
+    func togglePiP() {
+        guard AVPictureInPictureController.isPictureInPictureSupported(),
+              let controller = pipController else { return }
+        
+        if controller.isPictureInPictureActive {
+            controller.stopPictureInPicture()
+        } else {
+            isPiPActive = true
+            controller.startPictureInPicture()
+        }
+    }
+    
+    // Delegate Methods
+    func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        isPiPActive = true
+    }
+    
+    func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        isPiPActive = false
+    }
+    
+    // Helper to convert CGImage to CMSampleBuffer (Simplified)
+    private func createSampleBuffer(from image: CGImage) -> CMSampleBuffer? {
+        let width = image.width
+        let height = image.height
+        
+        var pixelBuffer: CVPixelBuffer?
+        let attrs = [kCVPixelBufferCGImageCompatibilityKey: kCFBooleanTrue,
+             kCVPixelBufferCGBitmapContextCompatibilityKey: kCFBooleanTrue] as CFDictionary
+        
+        let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs, &pixelBuffer)
+        guard status == kCVReturnSuccess, let buffer = pixelBuffer else { return nil }
+        
+        CVPixelBufferLockBaseAddress(buffer, [])
+        let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer),
+                                width: width,
+                                height: height,
+                                bitsPerComponent: 8,
+                                bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        
+        context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        
+        var sampleBuffer: CMSampleBuffer?
+        var timimgInfo = CMSampleTimingInfo(duration: CMTime.invalid, presentationTimeStamp: CMTime(value: Int64(CACurrentMediaTime() * 1000), timescale: 1000), decodeTimeStamp: CMTime.invalid)
+        
+        var formatDesc: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescriptionOut: &formatDesc)
+        
+        if let desc = formatDesc {
+            CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescription: desc, sampleTiming: &timimgInfo, sampleBufferOut: &sampleBuffer)
+        }
+        
+        return sampleBuffer
+    }
+}
+
+extension PiPManager: AVPictureInPictureSampleBufferPlaybackDelegate {
+    @objc func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool) {}
+    
+    @objc func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion completionHandler: @escaping () -> Void) {
+        completionHandler()
+    }
+    
+    @objc func pictureInPictureControllerTimeRangeForPlayback(_ pictureInPictureController: AVPictureInPictureController) -> CMTimeRange {
+        return CMTimeRange(start: .zero, duration: .indefinite)
+    }
+    
+    @objc func pictureInPictureControllerIsPlaybackPaused(_ pictureInPictureController: AVPictureInPictureController) -> Bool {
+        return false
+    }
+    
+    @objc func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
 }

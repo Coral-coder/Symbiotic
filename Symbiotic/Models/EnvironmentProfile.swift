@@ -27,8 +27,8 @@ protocol HabitatEnvironment {
 struct GardenEnvironment: HabitatEnvironment {
     let name = "Garden"
     
-    let skyTextureSunnyPath = "/Users/arakirley/.gemini/antigravity/brain/523e2905-0b47-46b7-bcd2-4caa0cd88fd2/hd_sunny_skybox_pano_1776599788478.png"
-    let skyTextureStormyPath = "/Users/arakirley/.gemini/antigravity/brain/523e2905-0b47-46b7-bcd2-4caa0cd88fd2/hd_stormy_skybox_pano_1776599807884.png"
+    let skyTextureSunnyPath = "/Users/arakirley/.gemini/antigravity/brain/9a07ccd8-bd5b-41af-903b-d9cf88df4525/tropical_sky_panorama_1777293153111.png"
+    let skyTextureStormyPath = "/Users/arakirley/.gemini/antigravity/brain/9a07ccd8-bd5b-41af-903b-d9cf88df4525/stormy_clouds_texture_1777254502752.png"
     
     let groundSurfaceTexturePath: String? = nil // Procedural grass
     let groundBaseTexturePath = "/Users/arakirley/.gemini/antigravity/brain/523e2905-0b47-46b7-bcd2-4caa0cd88fd2/realistic_dirt_cross_section_texture_1776600552762.png"
