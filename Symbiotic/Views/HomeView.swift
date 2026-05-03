@@ -19,7 +19,6 @@ struct HomeView: View {
     @State private var appState: AppState = .menu
     @Environment(\.scenePhase) private var scenePhase
     
-    @State private var isChatting: Bool = false
     @State private var chatInput: String = ""
     @State private var chatMessages: [ChatMessage] = []
     
@@ -302,9 +301,9 @@ struct HomeView: View {
                                             .animation(.easeInOut(duration: 1).repeatForever(autoreverses: true), value: speechManager.isListening)
                                     }
                                 }
-                                ActionButton(icon: "message.fill", color: AppColors.pastelPink) {
+                                ActionButton(icon: "clock.fill", color: AppColors.pastelGreen) {
                                     withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                                        isChatting = true
+                                        realityManager.isManualTimeOverride.toggle()
                                     }
                                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                 }
@@ -335,17 +334,23 @@ struct HomeView: View {
                 }
             }
             
-            if isChatting, let creature = activeCreature {
-                Color.black.opacity(0.4)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        withAnimation { isChatting = false }
-                    }
-                
-                ChatOverlayView(isChatting: $isChatting, chatInput: $chatInput, chatMessages: $chatMessages, creatureName: creature.name) { text in
-                    handleSpeechInput(text)
+            if realityManager.isManualTimeOverride {
+                VStack {
+                    Spacer()
+                    Slider(value: $realityManager.timeOfDay, in: 0...24)
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 300)
+                        .tint(AppColors.pastelBlue)
+                        .background(
+                            Capsule()
+                                .fill(.ultraThinMaterial)
+                                .frame(width: 50, height: 340)
+                        )
+                    Spacer()
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.trailing, 20)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
             
             if speechManager.isListening && !speechManager.transcript.isEmpty {
@@ -374,12 +379,9 @@ struct SettingsView: View {
     let creatureName: String
     @Environment(\.dismiss) var dismiss
     @AppStorage("filterBadNews") private var filterBadNews: Bool = true
+    @AppStorage("autoPiPEnabled") private var autoPiPEnabled: Bool = false
     
-    @AppStorage("enableUSDZTrees") private var enableUSDZTrees: Bool = false
-    @AppStorage("enableUSDZGrass") private var enableUSDZGrass: Bool = false
-    @AppStorage("enableUSDZFlowers") private var enableUSDZFlowers: Bool = false
-    @AppStorage("enableUSDZFish") private var enableUSDZFish: Bool = false
-    
+
     var body: some View {
         NavigationStack {
             Form {
@@ -388,13 +390,15 @@ struct SettingsView: View {
                         .tint(AppColors.pastelBlue)
                 }
                 
-                Section(header: Text("Habitat Debug (USDZ Assets)"), footer: Text("Enable these 3D assets one at a time to determine which one causes the memory crash. You must re-enter the habitat for changes to apply.")) {
-                    Toggle("Enable USDZ Trees", isOn: $enableUSDZTrees)
-                    Toggle("Enable USDZ Grass", isOn: $enableUSDZGrass)
-                    Toggle("Enable USDZ Flowers", isOn: $enableUSDZFlowers)
-                    Toggle("Enable USDZ Fish", isOn: $enableUSDZFish)
+                Section(header: Text("Habitat Settings"), footer: Text("Automatically enter Picture-in-Picture mode when you swipe home to exit the app.")) {
+                    Toggle("Auto-PiP on Exit", isOn: $autoPiPEnabled)
+                        .tint(AppColors.pastelBlue)
+                        .onChange(of: autoPiPEnabled) { _, newValue in
+                            PiPManager.shared.setAutoPiP(newValue)
+                        }
                 }
             }
+
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -413,6 +417,8 @@ struct MainMenuView: View {
     let onAdopt: () -> Void
     let onRegenerate: () -> Void
     
+    @State private var appear = false
+    
     var body: some View {
         VStack(spacing: 50) {
             VStack(spacing: 10) {
@@ -420,52 +426,65 @@ struct MainMenuView: View {
                     .font(.system(size: 70))
                     .foregroundStyle(AppColors.pastelGreen)
                     .shadow(color: AppColors.pastelGreen.opacity(0.8), radius: 20)
+                    .scaleEffect(appear ? 1.0 : 0.5)
+                    .rotationEffect(.degrees(appear ? 0 : -45))
+                
                 Text("Symbiotic")
                     .font(.system(size: 60, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
                     .shadow(color: AppColors.pastelBlue.opacity(0.8), radius: 25)
+                    .offset(y: appear ? 0 : 20)
+                    .opacity(appear ? 1 : 0)
             }
             
             VStack(spacing: 24) {
                 if !creatures.isEmpty {
-                    Button(action: onPlay) {
-                        Text("Enter Habitat")
-                            .font(.title2.bold())
-                            .frame(width: 280, height: 70)
-                            .background(AppColors.pastelGreen.opacity(0.7))
-                            .background(.ultraThinMaterial)
-                            .foregroundColor(.white)
-                            .clipShape(Capsule())
-                            .shadow(color: AppColors.pastelGreen.opacity(0.5), radius: 15, y: 5)
-                            .overlay(Capsule().stroke(.white.opacity(0.6), lineWidth: 1.5))
-                    }
+                    MenuButton(text: "Enter Habitat", color: AppColors.pastelGreen, action: onPlay)
+                        .offset(y: appear ? 0 : 40)
+                        .opacity(appear ? 1 : 0)
                     
-                    Button(action: onRegenerate) {
-                        Text("Regenerate World")
-                            .font(.title3.bold())
-                            .frame(width: 280, height: 70)
-                            .background(AppColors.pastelBlue.opacity(0.7))
-                            .background(.ultraThinMaterial)
-                            .foregroundColor(.white)
-                            .clipShape(Capsule())
-                            .shadow(color: AppColors.pastelBlue.opacity(0.5), radius: 15, y: 5)
-                            .overlay(Capsule().stroke(.white.opacity(0.6), lineWidth: 1.5))
-                    }
+                    MenuButton(text: "Regenerate World", color: AppColors.pastelBlue, action: onRegenerate)
+                        .offset(y: appear ? 0 : 60)
+                        .opacity(appear ? 1 : 0)
                 }
                 
-                Button(action: onAdopt) {
-                    Text(creatures.isEmpty ? "Adopt First Creature" : "Adopt New Creature")
-                        .font(.title3.bold())
-                        .frame(width: 280, height: 70)
-                        .background(AppColors.pastelPink.opacity(0.7))
-                        .background(.ultraThinMaterial)
-                        .foregroundColor(.white)
-                        .clipShape(Capsule())
-                        .shadow(color: AppColors.pastelPink.opacity(0.5), radius: 15, y: 5)
-                        .overlay(Capsule().stroke(.white.opacity(0.6), lineWidth: 1.5))
-                }
+                MenuButton(text: creatures.isEmpty ? "Adopt First Creature" : "Adopt New Creature", color: AppColors.pastelPink, action: onAdopt)
+                    .offset(y: appear ? 0 : 80)
+                    .opacity(appear ? 1 : 0)
             }
         }
+        .onAppear {
+            withAnimation(.spring(response: 0.8, dampingFraction: 0.7, blendDuration: 0)) {
+                appear = true
+            }
+        }
+    }
+}
+
+struct MenuButton: View {
+    let text: String
+    let color: Color
+    let action: () -> Void
+    
+    @State private var isHovered = false
+    
+    var body: some View {
+        Button(action: {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            action()
+        }) {
+            Text(text)
+                .font(.title3.bold())
+                .frame(width: 280, height: 70)
+                .background(color.opacity(0.7))
+                .background(.ultraThinMaterial)
+                .foregroundColor(.white)
+                .clipShape(Capsule())
+                .shadow(color: color.opacity(0.5), radius: 15, y: 5)
+                .overlay(Capsule().stroke(.white.opacity(0.6), lineWidth: 1.5))
+                .scaleEffect(isHovered ? 1.05 : 1.0)
+        }
+        .buttonStyle(PlainButtonStyle())
     }
 }
 
@@ -667,103 +686,7 @@ struct ChatMessage: Identifiable {
     let isUser: Bool
 }
 
-struct ChatOverlayView: View {
-    @Binding var isChatting: Bool
-    @Binding var chatInput: String
-    @Binding var chatMessages: [ChatMessage]
-    let creatureName: String
-    let onSend: (String) -> Void
-    
-    var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            HStack {
-                Text("Chat with \(creatureName)")
-                    .font(.headline.bold())
-                Spacer()
-                Button {
-                    withAnimation { isChatting = false }
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.gray)
-                        .font(.title2)
-                }
-            }
-            .padding()
-            .background(.white.opacity(0.95))
-            
-            Divider()
-            
-            // Messages Scroll
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        if chatMessages.isEmpty {
-                            Text("\(creatureName) is waiting for you to say hi! 👋")
-                                .font(.callout)
-                                .foregroundStyle(.gray)
-                                .frame(maxWidth: .infinity, alignment: .center)
-                                .padding(.top, 40)
-                        }
-                        
-                        ForEach(chatMessages) { message in
-                            HStack {
-                                if message.isUser { Spacer() }
-                                
-                                Text(message.text)
-                                    .padding(12)
-                                    .background(message.isUser ? AppColors.pastelBlue : Color.gray.opacity(0.2))
-                                    .foregroundStyle(message.isUser ? .white : .primary)
-                                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                                
-                                if !message.isUser { Spacer() }
-                            }
-                            .padding(.horizontal)
-                            .id(message.id)
-                        }
-                    }
-                    .padding(.vertical)
-                }
-                .onChange(of: chatMessages.count) { _ in
-                    if let lastId = chatMessages.last?.id {
-                        withAnimation { proxy.scrollTo(lastId, anchor: .bottom) }
-                    }
-                }
-            }
-            .background(.white.opacity(0.85))
-            
-            Divider()
-            
-            // Input Field
-            HStack {
-                TextField("Message \(creatureName)...", text: $chatInput)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { sendMessage() }
-                
-                Button(action: sendMessage) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.title)
-                        .foregroundStyle(chatInput.isEmpty ? .gray : AppColors.pastelBlue)
-                }
-                .disabled(chatInput.isEmpty)
-            }
-            .padding()
-            .background(.white.opacity(0.95))
-        }
-        .frame(height: 500)
-        .clipShape(RoundedRectangle(cornerRadius: 24))
-        .shadow(color: .black.opacity(0.15), radius: 20)
-        .padding(.horizontal, 20)
-        .padding(.bottom, 40)
-    }
-    
-    private func sendMessage() {
-        guard !chatInput.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        let text = chatInput
-        chatInput = ""
-        onSend(text)
-    }
-}
+
 
 func generateIntelligentResponse(to input: String, creature: Creature) -> String {
     let lowerInput = input.lowercased()

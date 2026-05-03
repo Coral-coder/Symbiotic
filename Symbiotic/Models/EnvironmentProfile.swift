@@ -27,14 +27,14 @@ protocol HabitatEnvironment {
 struct GardenEnvironment: HabitatEnvironment {
     let name = "Garden"
     
-    let skyTextureSunnyPath = "/Users/arakirley/.gemini/antigravity/brain/9a07ccd8-bd5b-41af-903b-d9cf88df4525/tropical_sky_panorama_1777293153111.png"
-    let skyTextureStormyPath = "/Users/arakirley/.gemini/antigravity/brain/9a07ccd8-bd5b-41af-903b-d9cf88df4525/stormy_clouds_texture_1777254502752.png"
+    let skyTextureSunnyPath = "skybox_clouds"
+    let skyTextureStormyPath = "skybox_clouds"
     
     let groundSurfaceTexturePath: String? = nil // Procedural grass
-    let groundBaseTexturePath = "/Users/arakirley/.gemini/antigravity/brain/523e2905-0b47-46b7-bcd2-4caa0cd88fd2/realistic_dirt_cross_section_texture_1776600552762.png"
+    let groundBaseTexturePath = "Ground"
     
-    let rockTexturePath = "/Users/arakirley/.gemini/antigravity/brain/523e2905-0b47-46b7-bcd2-4caa0cd88fd2/stylized_rock_texture_1776488964053.png"
-    let thatchTexturePath = "/Users/arakirley/.gemini/antigravity/brain/523e2905-0b47-46b7-bcd2-4caa0cd88fd2/rustic_lean_to_thatch_texture_1776489688254.png"
+    let rockTexturePath = "Bark"
+    let thatchTexturePath = "Bark"
     
     let primaryNatureType = "Oak"
     let ambientColorDay = UIColor.white
