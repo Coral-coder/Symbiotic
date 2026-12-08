@@ -8,7 +8,7 @@ struct B {
   bmax: vec4f,      // local bounding box max, jiggle phase
   feet: array<vec4f, 4>, // local foot centres, foot radius
   hips: array<vec4f, 4>, // local hip points, leg radius at the hip
-  nub: vec4f,       // local nub centre, radius
+  nub: vec4f,       // local lag offset of the top (jelly follow-through)
   shape: vec4f,     // body radii x, y, z, leg blend
   col1: vec4f,      // top colour, night glow
   col2: vec4f,      // bottom colour, gloss
@@ -54,23 +54,23 @@ fn sd_leg(p: vec3f, a: vec3f, c: vec3f, ra: f32, rc: f32) -> f32 {
 // returns (distance, how much of this point is leg or foot)
 fn body_sd(p: vec3f) -> f32 {
   // a soft pear: a little wider toward the bottom, with a slow jiggle running over the surface
-  var q = p;
-  q = vec3f(q.x * (1. + .1 * q.y / b.shape.y), q.y, q.z * (1. + .1 * q.y / b.shape.y));
+  // the top lags behind the body like jelly (nub.xyz is the lag offset), but stays a round dome
+  let up = sat(p.y / b.shape.y + .3);
+  var q = p - vec3f(b.nub.x, 0., b.nub.z) * up * up;
+  q = vec3f(q.x * (1. + .05 * q.y / b.shape.y), q.y, q.z * (1. + .05 * q.y / b.shape.y));
   var d = sd_ell(q, b.shape.xyz);
   let jig = sin(dot(p, b.wob.xyz) * 13. + b.bmax.w) * b.bmin.w;
   d -= jig * .03;
-  // top nub
-  d = smin(d, length(p - b.nub.xyz) - b.nub.w, .11);
   return d;
 }
 fn legs_sd(p: vec3f) -> f32 {
   var d = 1e3;
   for (var i = 0; i < 4; i++) {
     let f = b.feet[i]; let h = b.hips[i];
-    var l = sd_leg(p, h.xyz, f.xyz, h.w, f.w * .8);
+    var l = sd_leg(p, h.xyz, f.xyz, h.w, f.w * .78);
     let fp = p - f.xyz;
     // a round, slightly flat foot
-    l = smin(l, sd_ell(fp, vec3f(f.w * 1.05, f.w * .75, f.w * 1.2)), .05);
+    l = smin(l, sd_ell(fp, vec3f(f.w, f.w * .72, f.w * 1.12)), .035);
     d = smin(d, l, .04);
   }
   return d;
@@ -175,12 +175,11 @@ struct FO { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 }
   let n = qrot(b.q, ln);
   let v = -qrot(b.q, rd);
 
-  // colour: a top to bottom gradient, accent on the nub and feet
+  // colour: a top to bottom gradient, accent on the legs and feet
   let db = body_sd(lp); let dl = legs_sd(lp);
   let legk = ss(-.015, .05, db - dl);
-  let nubk = ss(b.nub.w * 1.6, b.nub.w * .6, length(lp - b.nub.xyz));
   var alb = mix(b.col2.rgb, b.col1.rgb, ss(-b.shape.y * .9, b.shape.y * .8, lp.y));
-  alb = mix(alb, b.col3.rgb, max(legk * .55, nubk * .7));
+  alb = mix(alb, b.col3.rgb, legk * .55);
   let face = paint_face(lp);
   alb = mix(alb, face.col, face.k);
 

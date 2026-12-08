@@ -354,7 +354,7 @@ impl Renderer {
         let (bc, bq) = game.body_frame();
         let mut sph = [[0.0f32; 4]; 8];
         sph[0] = v4(bc, 0.34);
-        for k in 0..4 { let f = foot_world(game, k); sph[1 + k] = v4(f, 0.075); }
+        for k in 0..4 { let f = foot_world(game, k); sph[1 + k] = v4(f, 0.058); }
         if let Some((p, _, _, _)) = game.ball { sph[5] = v4(p, 0.17); }
         if let Some((p, _, _)) = game.berry { sph[6] = v4(add(p, [0.0, 0.1, 0.0]), 0.1); }
         let mut rip = [[0.0f32; 4]; 4];
@@ -492,7 +492,7 @@ impl Renderer {
         let sleep = game.sleep_k;
         let mut feet = [[0.0f32; 4]; 4];
         let mut hips = [[0.0f32; 4]; 4];
-        let fr = 0.075;
+        let fr = 0.058;
         let mut lo = [-shape[0], -shape[1], -shape[2]];
         let mut hi = [shape[0], shape[1], shape[2]];
         for k in 0..4 {
@@ -508,10 +508,9 @@ impl Renderer {
             for a in 0..3 { lo[a] = lo[a].min(fl[a] - fr * 1.3); hi[a] = hi[a].max(fl[a] + fr * 1.3); }
         }
         let nub_off = q_rot(qi, game.nub);
-        let nub = [nub_off[0], shape[1] * 0.93 + nub_off[1] - 0.01, nub_off[2] - 0.02];
-        for a in 0..3 { lo[a] = lo[a].min(nub[a] - 0.1); hi[a] = hi[a].max(nub[a] + 0.1); }
-        // room for the smooth blends to bulge, and for the jiggle
-        let pad = 0.07;
+        let nub = [nub_off[0], 0.0, nub_off[2]];
+        // room for the smooth blends to bulge, the jiggle, and the top's lag
+        let pad = 0.07 + nub[0].abs().max(nub[2].abs());
         let lo = [lo[0] - pad, lo[1] - pad, lo[2] - pad]; let hi = [hi[0] + pad, hi[1] + pad, hi[2] + pad];
         let wd = q_rot(qi, game.wob_dir);
         let c1 = hue_rgb(self.hues[0], 0.5, 0.95);
@@ -519,7 +518,7 @@ impl Renderer {
         let c3 = hue_rgb(self.hues[2], 0.55, 0.9);
         BU {
             q: q, c: v4(c, game.t), bmin: v4(lo, game.wob), bmax: v4(hi, game.wob_ph),
-            feet, hips, nub: v4(nub, 0.085), shape: [shape[0], shape[1], shape[2], 0.15],
+            feet, hips, nub: v4(nub, 0.0), shape: [shape[0], shape[1], shape[2], 0.15],
             col1: v4(c1, 0.12 + 0.45 * glow), col2: v4(c2, 0.0), col3: v4(c3, 0.0),
             face: [game.blink, game.happy_eyes, sleep, game.mouth_open], face2: [game.smile, game.blush, game.look[0], game.look[1]],
             wob: v4(wd, game.surprise),
@@ -528,7 +527,7 @@ impl Renderer {
 }
 
 /// a foot's centre in world space (the game plants the sole on the ground)
-fn foot_world(game: &Game, k: usize) -> V3 { add(game.feet[k].pos, [0.0, 0.055, 0.0]) }
+fn foot_world(game: &Game, k: usize) -> V3 { add(game.feet[k].pos, [0.0, 0.042, 0.0]) }
 
 fn make_targets(d: &wgpu::Device, bgl: &wgpu::BindGroupLayout, pubo: &wgpu::Buffer, s: &wgpu::Sampler, msaa: u32, ow: u32, oh: u32, scale: f32) -> Targets {
     let w = ((ow as f32 * scale) as u32).max(16); let h = ((oh as f32 * scale) as u32).max(16);

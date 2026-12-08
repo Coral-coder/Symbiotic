@@ -150,30 +150,30 @@ pub fn oak(m: &mut MeshB, rng: &mut Rng, big: f32) {
     tube(m, &path, 10, mat::BARK, false, &bark, &windw);
     let top = path[8].0;
     let crown_c = [top[0], h + 1.0 * big, top[2]];
-    let nb = 5 + rng.i(4);
+    let nb = 8 + rng.i(5);
     let base_g = [[0.09, 0.26, 0.05], [0.13, 0.30, 0.06], [0.07, 0.22, 0.06], [0.15, 0.28, 0.04]][rng.i(4)];
     for k in 0..nb {
         let a = k as f32 / nb as f32 * TAU + rng.r(-0.3, 0.3);
-        let rr = rng.r(1.0, 1.9) * big;
-        let up = rng.r(-0.4, 1.0) * big;
+        let rr = rng.r(0.9, 2.1) * big;
+        let up = rng.r(-0.5, 1.1) * big;
         let c = [crown_c[0] + a.cos() * rr, crown_c[1] + up, crown_c[2] + a.sin() * rr];
         // branch from the trunk into the clump
         let from = lerp3(path[5].0, top, rng.f());
         let mid = [lerp3(from, c, 0.5)[0], lerp3(from, c, 0.5)[1] + 0.3, lerp3(from, c, 0.5)[2]];
         tube(m, &[(from, 0.11 * big), (mid, 0.08 * big), (lerp3(c, mid, 0.3), 0.05 * big)], 6, mat::BARK, false, &bark, &windw);
-        let rad = rng.r(1.15, 1.6) * big;
-        let col = green(rng, base_g, 0.18);
+        let rad = rng.r(0.95, 1.4) * big;
+        let col = green(rng, base_g, 0.2);
         let seed = rng.next_u32();
         let cc = crown_c;
-        blob(m, 2, c, [rad, rad * 0.78, rad], mat::FOLIAGE,
-            &|d| 0.82 + 0.36 * fbm3(d[0] * 2.2, d[1] * 2.2, d[2] * 2.2, 3, seed),
+        blob(m, 3, c, [rad, rad * 0.78, rad], mat::FOLIAGE,
+            &|d| 0.8 + 0.3 * fbm3(d[0] * 2.2, d[1] * 2.2, d[2] * 2.2, 3, seed) + 0.14 * fbm3(d[0] * 7.0, d[1] * 7.0, d[2] * 7.0, 2, seed ^ 99),
             &|w, d| { let up = sat(0.55 + 0.45 * d[1]); let inner = sat(len(sub(w, cc)) / (2.6 * big)); let k = 0.45 + 0.55 * up * (0.5 + 0.5 * inner); mul(col, k) },
             &windw);
     }
     // one clump on top
     let rad = rng.r(1.3, 1.7) * big; let col = green(rng, base_g, 0.12); let seed = rng.next_u32();
-    blob(m, 2, [crown_c[0], crown_c[1] + 0.9 * big, crown_c[2]], [rad, rad * 0.8, rad], mat::FOLIAGE,
-        &|d| 0.82 + 0.36 * fbm3(d[0] * 2.2, d[1] * 2.2, d[2] * 2.2, 3, seed),
+    blob(m, 3, [crown_c[0], crown_c[1] + 0.9 * big, crown_c[2]], [rad, rad * 0.8, rad], mat::FOLIAGE,
+        &|d| 0.8 + 0.3 * fbm3(d[0] * 2.2, d[1] * 2.2, d[2] * 2.2, 3, seed) + 0.14 * fbm3(d[0] * 7.0, d[1] * 7.0, d[2] * 7.0, 2, seed ^ 99),
         &|_, d| mul(col, 0.5 + 0.5 * sat(0.6 + 0.5 * d[1])), &windw);
 }
 
@@ -184,24 +184,28 @@ pub fn pine(m: &mut MeshB, rng: &mut Rng) {
     let bark = |p: V3, _t: f32| { let k = 0.7 + 0.5 * fbm3(p[0] * 4.0, p[1] * 2.0, p[2] * 4.0, 2, 3); [0.13 * k, 0.08 * k, 0.05 * k] };
     let windw = move |p: V3| sat(p[1] / h) * 0.6;
     tube(m, &path, 8, mat::BARK, false, &bark, &windw);
-    let tiers = 5 + rng.i(3);
+    let tiers = 9 + rng.i(4);
     let col0 = green(rng, [0.04, 0.14, 0.08], 0.15);
     for k in 0..tiers {
         let t = k as f32 / tiers as f32;
-        let y0 = 1.1 + t * (h - 1.6);
-        let r = mix(2.3, 0.45, t) * rng.r(0.9, 1.1);
-        let th = mix(1.9, 1.2, t);
-        let seg = 14; let v0 = m.v.len(); let i0 = m.i.len();
-        let spikes = rng.r(7.0, 10.0); let ph = rng.r(0.0, TAU);
-        let tip = m.vert([0.0, y0 + th, 0.0], [0.0, 1.0, 0.0], mul(col0, 1.2), mat::FOLIAGE, windw([0.0, y0 + th, 0.0]));
+        let y0 = 0.9 + t * (h - 1.3);
+        let r = mix(2.2, 0.35, t.powf(0.9)) * rng.r(0.9, 1.1);
+        let th = mix(1.3, 0.8, t);
+        let seg = 28; let v0 = m.v.len(); let i0 = m.i.len();
+        let spikes = (rng.r(9.0, 13.0)).round(); let ph = rng.r(0.0, TAU);
+        let tint = rng.r(0.85, 1.12);
+        let c = mul(col0, tint);
+        let tip = m.vert([0.0, y0 + th, 0.0], [0.0, 1.0, 0.0], mul(c, 1.25), mat::FOLIAGE, windw([0.0, y0 + th, 0.0]));
         let ring0 = m.v.len() as u32;
         for s in 0..=seg {
             let a = s as f32 / seg as f32 * TAU;
-            let j = 1.0 + 0.22 * (a * spikes + ph).sin().abs() - 0.11;
-            let p = [a.cos() * r * j, y0 - 0.25 * j, a.sin() * r * j];
-            let mid = [a.cos() * r * 0.55, y0 + th * 0.42, a.sin() * r * 0.55];
-            m.vert(mid, [a.cos(), 0.6, a.sin()], mul(col0, 0.95), mat::FOLIAGE, windw(mid));
-            m.vert(p, [a.cos(), 0.3, a.sin()], mul(col0, 0.65), mat::FOLIAGE, windw(p));
+            // each frond pokes out and droops at its tip; a second, finer ripple breaks the edge
+            let fr = (a * spikes * 0.5 + ph).sin().abs().powf(0.6);
+            let j = 0.8 + 0.32 * fr + 0.06 * (a * spikes * 2.3 + ph * 1.7).sin();
+            let p = [a.cos() * r * j, y0 - 0.12 - 0.35 * fr * (1.0 - t * 0.5), a.sin() * r * j];
+            let mid = [a.cos() * r * 0.6 * j, y0 + th * 0.36 - 0.05 * fr, a.sin() * r * 0.6 * j];
+            m.vert(mid, [a.cos(), 0.7, a.sin()], mul(c, 0.95 + 0.1 * fr), mat::FOLIAGE, windw(mid));
+            m.vert(p, [a.cos(), 0.25, a.sin()], mul(c, 0.55 + 0.25 * fr), mat::FOLIAGE, windw(p));
         }
         for s in 0..seg as u32 {
             let a = ring0 + s * 2; let b = a + 2;
@@ -209,9 +213,15 @@ pub fn pine(m: &mut MeshB, rng: &mut Rng) {
             m.quad(a, b, b + 1, a + 1);
         }
         // underside
-        let under = m.vert([0.0, y0 - 0.05, 0.0], [0.0, -1.0, 0.0], mul(col0, 0.35), mat::FOLIAGE, windw([0.0, y0, 0.0]));
+        let under = m.vert([0.0, y0 - 0.02, 0.0], [0.0, -1.0, 0.0], mul(c, 0.3), mat::FOLIAGE, windw([0.0, y0, 0.0]));
         for s in 0..seg as u32 { let a = ring0 + s * 2 + 1; m.tri(under, a, a + 2); }
         m.smooth(v0, i0);
+    }
+    // a few bare twigs poking out low on the trunk
+    for _ in 0..4 {
+        let a = rng.r(0.0, TAU); let y = rng.r(0.6, 1.4);
+        let from = [0.0, y, 0.0]; let to = [a.cos() * rng.r(0.4, 0.8), y + rng.r(-0.1, 0.2), a.sin() * rng.r(0.4, 0.8)];
+        tube(m, &[(from, 0.035), (to, 0.012)], 4, mat::BARK, false, &bark, &windw);
     }
 }
 
@@ -235,7 +245,7 @@ pub fn birch(m: &mut MeshB, rng: &mut Rng) {
         let c = [lean + a.cos() * rng.r(0.3, 0.9), h * 0.62 + t * h * 0.42, lz + a.sin() * rng.r(0.3, 0.9)];
         let rr = rng.r(0.75, 1.1);
         let seed = rng.next_u32();
-        blob(m, 2, c, [rr, rr * 1.15, rr], mat::FOLIAGE, &|d| 0.78 + 0.44 * fbm3(d[0] * 2.8, d[1] * 2.8, d[2] * 2.8, 3, seed),
+        blob(m, 3, c, [rr, rr * 1.15, rr], mat::FOLIAGE, &|d| 0.78 + 0.36 * fbm3(d[0] * 2.8, d[1] * 2.8, d[2] * 2.8, 3, seed) + 0.12 * fbm3(d[0] * 8.0, d[1] * 8.0, d[2] * 8.0, 2, seed ^ 51),
             &|_, d| mul(col, 0.5 + 0.5 * sat(0.6 + 0.5 * d[1])), &windw);
     }
 }

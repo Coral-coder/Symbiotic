@@ -56,8 +56,12 @@ fn place(i: VI) -> vec3f {
       // leaf clusters: break the smooth blob into clumps of leaves
       let q = i.lp * 3.1;
       let a = nz(q.xy * .21 + q.z * .13).b; let b = nz(q.zy * .19 + q.x * .11).b;
-      let leaf = a * b;
-      n = normalize(n + (vec3f(a, b, a * b) - .45) * 1.1);
+      // and a finer layer of single leaves and needles up close
+      let near = 1. - ss(14., 40., distance(p, g.cam.xyz));
+      let q2 = i.lp * 11.;
+      let c = nz(q2.xz * .17 + q2.y * .07).a; let e = nz(q2.zy * .15 - q2.x * .09).a;
+      let leaf = a * b * mix(1., .55 + .9 * c, near);
+      n = normalize(n + (vec3f(a, b, a * b) - .45) * 1.1 + (vec3f(c, e, c * e) - .45) * .8 * near);
       alb *= .65 + .8 * leaf;
       ao = .6 + .4 * ss(.1, .5, leaf);
       trans = .9; spec = .08; gloss = 12.;
