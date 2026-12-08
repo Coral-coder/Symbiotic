@@ -3,153 +3,384 @@ import SwiftData
 
 struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
-    @Query private var creatures: [Creature]
-    
-    @State private var activeCreatureIndex = 0
-    
+    @Environment(\.scenePhase) private var scenePhase
+    @Query(sort: \Creature.birthday, order: .reverse) private var creatures: [Creature]
+    @AppStorage("activeCreatureID") private var activeCreatureIDString: String = ""
+    @State private var model = GameModel()
+    @State private var sheet: HomeSheet?
+
     private var activeCreature: Creature? {
-        guard !creatures.isEmpty else { return nil }
-        return creatures[min(activeCreatureIndex, creatures.count - 1)]
+        if let id = UUID(uuidString: activeCreatureIDString),
+           let match = creatures.first(where: { $0.id == id }) {
+            return match
+        }
+        return creatures.first
     }
-    
+
     var body: some View {
-        NavigationStack {
-            ZStack {
-                if let creature = activeCreature {
-                    // True 3D SceneKit Habitat
-                    SceneHabitatView(creature: creature)
-                        .ignoresSafeArea()
-                    
-                    VStack {
-                        HStack {
-                            Spacer()
-                            NavigationLink(destination: CollectionView()) {
-                                Image(systemName: "square.grid.2x2.fill")
-                                    .foregroundStyle(.black.opacity(0.6))
-                                    .padding(10)
-                                    .background(.white.opacity(0.8))
-                                    .clipShape(Circle())
-                            }
-                            .padding()
+        ZStack {
+            EngineContainer(creature: activeCreature, model: model)
+                .ignoresSafeArea()
+
+            if let creature = activeCreature {
+                if model.activeGame == nil && model.results == nil {
+                    CareHUD(creature: creature, model: model) { sheet = $0 }
+                        .transition(.opacity)
+                }
+                GameHUD(model: model)
+                if let result = model.results {
+                    ResultsCard(result: result, model: model)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                PopupLayer(popups: model.popups)
+                    .ignoresSafeArea()
+                if let banner = model.banner {
+                    BannerView(banner: banner)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            } else {
+                AdoptionOverlay(model: model) { name, palette in
+                    adopt(name: name, palette: palette)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.35), value: activeCreature?.id)
+        .animation(.easeInOut(duration: 0.3), value: model.activeGame)
+        .animation(.spring(duration: 0.45), value: model.results)
+        .animation(.spring(duration: 0.4), value: model.banner)
+        .sheet(item: $sheet) { which in
+            Group {
+                switch which {
+                case .games:
+                    GamesSheet(model: model, name: activeCreature?.name ?? "Bubble")
+                case .wardrobe:
+                    if let creature = activeCreature {
+                        WardrobeSheet(model: model, creature: creature)
+                    }
+                case .goals:
+                    GoalsSheet(model: model, name: activeCreature?.name ?? "Bubble")
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .onAppear {
+            model.bind(creature: activeCreature, context: modelContext)
+            if activeCreature != nil {
+                NotificationService.shared.requestPermissions()
+            }
+        }
+        .onChange(of: activeCreature?.id) { _, _ in
+            model.bind(creature: activeCreature, context: modelContext)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            model.scenePhaseChanged(phase)
+        }
+    }
+
+    private func adopt(name: String, palette: CreaturePalette) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let creature = Creature(
+            name: trimmed.isEmpty ? "Bubble" : trimmed,
+            hue: palette.hue,
+            hue2: palette.hue2,
+            hue3: palette.hue3,
+            pattern: .plain,
+            shape: .blob
+        )
+        // Keep the island that was showing behind the adoption screen.
+        creature.worldSeed = Int(model.adoptionSeed)
+        modelContext.insert(creature)
+        try? modelContext.save()
+        activeCreatureIDString = creature.id.uuidString
+        NotificationService.shared.requestPermissions()
+    }
+}
+
+// MARK: - Adoption
+
+private struct AdoptionOverlay: View {
+    let model: GameModel
+    let onAdopt: (String, CreaturePalette) -> Void
+
+    @State private var name = "Bubble"
+    @State private var selected = CreaturePalette.all[0]
+    @FocusState private var nameFocused: Bool
+
+    var body: some View {
+        VStack {
+            Spacer()
+            VStack(spacing: 18) {
+                VStack(spacing: 4) {
+                    Text("Meet your new friend")
+                        .font(.system(.title2, design: .rounded, weight: .bold))
+                    Text("Pick a name and a color.")
+                        .font(.system(.subheadline, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+
+                TextField("Name", text: $name)
+                    .font(.system(.title3, design: .rounded, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .focused($nameFocused)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 16)
+                    .background(Color.white.opacity(0.35), in: Capsule())
+                    .onSubmit { nameFocused = false }
+
+                HStack(spacing: 12) {
+                    ForEach(CreaturePalette.all) { palette in
+                        Button {
+                            selected = palette
+                        } label: {
+                            Circle()
+                                .fill(LinearGradient(
+                                    colors: [swatchColor(palette.hue), swatchColor(palette.hue2)],
+                                    startPoint: .top, endPoint: .bottom))
+                                .frame(width: 36, height: 36)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(Color.white, lineWidth: selected == palette ? 3 : 0)
+                                )
+                                .shadow(color: Color.black.opacity(0.12), radius: 3, y: 1)
                         }
-                        
-                        Spacer()
-                        
-                        // Stat Card (Floating at the bottom)
-                        VStack(spacing: 20) {
-                            HStack {
-                                Text(creature.name)
-                                    .font(.system(.title, design: .rounded, weight: .bold))
-                                Spacer()
-                            }
-                            
-                            VStack(spacing: 12) {
-                                StatBar(label: "Hunger", value: creature.hunger, color: AppColors.pastelPink)
-                                StatBar(label: "Energy", value: creature.energy, color: AppColors.pastelBlue)
-                                StatBar(label: "Mood", value: creature.happiness, color: AppColors.pastelGreen)
-                            }
-                            
-                            HStack(spacing: 24) {
-                                ActionButton(icon: "fork.knife", color: AppColors.pastelPink) {
-                                    withAnimation { creature.feed() }
-                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                }
-                                ActionButton(icon: "play.fill", color: AppColors.pastelGreen) {
-                                    withAnimation { creature.play() }
-                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                }
-                                ActionButton(icon: "moon.fill", color: AppColors.pastelBlue) {
-                                    withAnimation { creature.rest() }
-                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                }
-                            }
-                            .padding(.top, 8)
-                        }
-                        .padding(24)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Color \(palette.id + 1)")
+                        .accessibilityAddTraits(selected == palette ? .isSelected : [])
+                    }
+                }
+
+                Button {
+                    nameFocused = false
+                    onAdopt(name, selected)
+                } label: {
+                    Text("Adopt")
+                        .font(.system(.headline, design: .rounded, weight: .bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
                         .background(
-                            ZStack {
-                                Color.white.opacity(0.4)
-                                Color.white.opacity(0.1).background(.ultraThinMaterial)
-                            }
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 35))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 35)
-                                .stroke(.white.opacity(0.5), lineWidth: 1.5)
-                        )
-                        .shadow(color: .black.opacity(0.08), radius: 20, x: 0, y: 10)
-                        .padding(20)
-                        .offset(y: 10)
-                    }
-                } else {
-                    EmptyHomeView {
-                        let new = Creature.random(name: "Bubbles")
-                        modelContext.insert(new)
-                    }
+                            LinearGradient(
+                                colors: [swatchColor(selected.hue), swatchColor(selected.hue2)],
+                                startPoint: .leading, endPoint: .trailing),
+                            in: Capsule())
+                        .foregroundStyle(Color.white)
                 }
+                .buttonStyle(.plain)
             }
+            .padding(22)
+            .frame(maxWidth: 420)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .padding(.horizontal, 20)
+            .padding(.bottom, 16)
         }
-        .tint(.black)
+        .onAppear { model.preview(selected) }
+        .onChange(of: selected) { _, palette in
+            model.preview(palette)
+        }
+    }
+
+    private func swatchColor(_ hue: Double) -> Color {
+        Color(hue: hue / 360, saturation: 0.45, brightness: 0.96)
     }
 }
 
-struct StatBar: View {
-    let label: String
-    let value: Double
-    let color: Color
-    
+// MARK: - Care HUD
+
+private struct CareHUD: View {
+    let creature: Creature
+    let model: GameModel
+    let open: (HomeSheet) -> Void
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(label).font(.system(.subheadline, design: .rounded, weight: .bold))
-                Spacer()
-                Text("\(Int(value * 100))%").font(.caption.monospacedDigit())
-            }
-            .foregroundStyle(.black.opacity(0.6))
-            
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 10).fill(color.opacity(0.2))
-                    RoundedRectangle(cornerRadius: 10).fill(color)
-                        .frame(width: geo.size.width * CGFloat(value))
+        VStack(spacing: 0) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 8) {
+                    nameBadge
+                    if model.showFPS {
+                        Text(String(format: "%.0f fps", model.fps))
+                            .font(.system(.caption2, design: .monospaced, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        NeedMeter(label: "Food", symbol: "leaf.fill", value: creature.hunger,
+                                  tint: Color(hue: 0.33, saturation: 0.45, brightness: 0.85))
+                        NeedMeter(label: "Energy", symbol: "bolt.fill", value: creature.energy,
+                                  tint: Color(hue: 0.13, saturation: 0.5, brightness: 0.98))
+                        NeedMeter(label: "Joy", symbol: "heart.fill", value: creature.happiness,
+                                  tint: Color(hue: 0.94, saturation: 0.4, brightness: 0.98))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 10) {
+                    Button {
+                        open(.goals)
+                    } label: {
+                        LevelBadge(progress: model.progress)
+                    }
+                    .buttonStyle(.plain)
+                    if model.progress.streak > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Color.orange)
+                            Text("\(model.progress.streak)")
+                                .font(.system(.footnote, design: .rounded, weight: .bold))
+                                .monospacedDigit()
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(model.progress.streak) day streak")
+                    }
+                    RoundIconButton(symbol: "checklist", label: "Goals", count: model.progress.goalsReady) {
+                        open(.goals)
+                    }
+                    RoundIconButton(symbol: "tshirt.fill", label: "Wardrobe") {
+                        open(.wardrobe)
+                    }
                 }
             }
-            .frame(height: 8)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+
+            Spacer(minLength: 0)
+
+            actionBar
+                .padding(.bottom, 10)
         }
+    }
+
+    private var nameBadge: some View {
+        HStack(spacing: 10) {
+            Text(creature.name)
+                .font(.system(.title3, design: .rounded, weight: .bold))
+                .lineLimit(1)
+            HStack(spacing: 3) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color(hue: 0.13, saturation: 0.6, brightness: 0.95))
+                Text("\(creature.points)")
+                    .font(.system(.footnote, design: .rounded, weight: .semibold))
+                    .monospacedDigit()
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(creature.points) points")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: Capsule())
+        .contentShape(Capsule())
+        .onLongPressGesture {
+            model.showFPS.toggle()
+        }
+    }
+
+    private var actionBar: some View {
+        HStack(spacing: 14) {
+            ActionButton(title: "Feed", symbol: "leaf.fill",
+                         tint: Color(hue: 0.33, saturation: 0.4, brightness: 0.9),
+                         enabled: !model.isSleeping) {
+                model.feed()
+            }
+            ActionButton(title: "Ball", symbol: "circle.circle.fill",
+                         tint: Color(hue: 0.58, saturation: 0.4, brightness: 0.98),
+                         enabled: !model.isSleeping) {
+                model.play()
+            }
+            ActionButton(title: "Games", symbol: "gamecontroller.fill",
+                         tint: Color(hue: 0.96, saturation: 0.45, brightness: 0.98),
+                         enabled: true) {
+                open(.games)
+            }
+            if model.isSleeping {
+                ActionButton(title: "Wake", symbol: "sun.max.fill",
+                             tint: Color(hue: 0.12, saturation: 0.5, brightness: 1.0),
+                             enabled: true) {
+                    model.wake()
+                }
+            } else {
+                ActionButton(title: "Rest", symbol: "moon.zzz.fill",
+                             tint: Color(hue: 0.7, saturation: 0.35, brightness: 0.95),
+                             enabled: true) {
+                    model.rest()
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: Capsule())
     }
 }
 
-struct ActionButton: View {
-    let icon: String
-    let color: Color
+private struct NeedMeter: View {
+    let label: String
+    let symbol: String
+    let value: Double
+    let tint: Color
+
+    private let trackWidth: CGFloat = 76
+
+    var body: some View {
+        let clamped = min(max(value, 0), 1)
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: 14)
+            Text(label)
+                .font(.system(.caption2, design: .rounded, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 42, alignment: .leading)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.3))
+                Capsule()
+                    .fill(tint)
+                    .frame(width: max(6, trackWidth * CGFloat(clamped)))
+            }
+            .frame(width: trackWidth, height: 6)
+            .animation(.easeOut(duration: 0.4), value: clamped)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue("\(Int((clamped * 100).rounded())) percent")
+    }
+}
+
+private struct ActionButton: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    let enabled: Bool
     let action: () -> Void
-    
+
     var body: some View {
         Button(action: action) {
-            Image(systemName: icon)
-                .font(.title3)
-                .foregroundStyle(.black.opacity(0.7))
-                .frame(width: 55, height: 55)
-                .background(color.opacity(0.4))
-                .clipShape(Circle())
-                .overlay(Circle().stroke(color.opacity(0.6), lineWidth: 1.5))
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 50, height: 50)
+                    .background(Circle().fill(tint))
+                    .shadow(color: tint.opacity(0.45), radius: 6, y: 2)
+                Text(title)
+                    .font(.system(.caption2, design: .rounded, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
         }
-    }
-}
-
-struct EmptyHomeView: View {
-    let action: () -> Void
-    
-    var body: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "egg.fill")
-                .font(.system(size: 80))
-                .foregroundStyle(AppColors.pastelPink)
-            Text("No creatures yet!")
-                .font(.title2.bold())
-            Button("Adopt your first friend", action: action)
-                .buttonStyle(.borderedProminent)
-                .tint(AppColors.pastelBlue)
-        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityLabel(title)
     }
 }
