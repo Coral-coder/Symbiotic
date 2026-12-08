@@ -15,7 +15,7 @@ pub const EV_SPLASH: u32 = 64;
 pub const HIPS: [V3; 4] = [[-0.19, -0.16, 0.16], [0.19, -0.16, 0.16], [-0.19, -0.16, -0.16], [0.19, -0.16, -0.16]];
 /// trot pairs: front-left with back-right, front-right with back-left
 const PAIR: [usize; 4] = [0, 1, 1, 0];
-pub const STAND: f32 = 0.33;
+pub const STAND: f32 = 0.317;
 
 #[derive(Clone, Copy, Default)]
 pub struct Foot { pub pos: V3, pub from: V3, pub to: V3, pub t: f32, pub swing: bool, pub dur: f32 }
