@@ -363,8 +363,8 @@ fn walk(w: &World, p: &mut Pal, dt: f32) {
             let mut dir = mul(to, 1.0 / d);
             for o in &w.obstacles {
                 let rel = [o[0] - p.pos[0], 0.0, o[1] - p.pos[2]];
-                let dist = len(rel); let clear = o[2] + 0.5;
-                if dist < clear + 1.0 && dot(rel, dir) > 0.0 {
+                let dist = len(rel); let clear = o[2] + p.radii()[0] + 0.12;
+                if dist < clear + 1.0 && dot(rel, dir) > -0.2 * dist {
                     let side = cross(rel, [0.0, 1.0, 0.0]);
                     let s = if dot(side, dir) > 0.0 { 1.0 } else { -1.0 };
                     dir = norm(add(dir, mul(norm(side), s * sat((clear + 1.0 - dist) / 1.0) * 1.6)));
@@ -374,12 +374,21 @@ fn walk(w: &World, p: &mut Pal, dt: f32) {
         }
     }
     let ahead = add(p.pos, mul(want, 0.5));
-    if len(want) > 0.01 && !w.walkable(ahead[0], ahead[2]) { want = [0.0; 3]; if p.mode == PalMode::Wander { p.has_target = false; } }
+    if len(want) > 0.01 && !w.ground_ok(ahead[0], ahead[2]) { want = [0.0; 3]; if p.mode == PalMode::Wander { p.has_target = false; } }
     let old_v = p.vel;
     p.vel = lerp3(p.vel, want, damp(3.5, dt));
     p.speed = len(p.vel);
-    let np = add(p.pos, mul(p.vel, dt));
-    if w.walkable(np[0], np[2]) || !w.walkable(p.pos[0], p.pos[2]) { p.pos = np; } else { p.vel = [0.0; 3]; p.speed = 0.0; }
+    let mut np = add(p.pos, mul(p.vel, dt));
+    if !(w.ground_ok(np[0], np[2]) || !w.ground_ok(p.pos[0], p.pos[2])) { np = p.pos; p.vel = [0.0; 3]; }
+    if !p.is_egg() {
+        let (cx, cz) = w.collide(np[0], np[2], p.radii()[0] * 0.95);
+        if cx != 0.0 || cz != 0.0 {
+            np[0] += cx; np[2] += cz;
+            let nn = norm([cx, 0.0, cz]); let into = dot(p.vel, nn);
+            if into < 0.0 { p.vel = sub(p.vel, mul(nn, into)); }
+        }
+    }
+    p.pos = np; p.speed = len(p.vel);
     p.pos[1] = w.height(p.pos[0], p.pos[2]);
     let face = if p.speed > 0.08 { p.vel[0].atan2(p.vel[2]) } else {
         let lt = sub(p.look_target, p.pos);

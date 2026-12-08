@@ -191,8 +191,37 @@ impl World {
         let h = self.height(x, z);
         if h < SEA + 0.12 { return false; }
         if len2(x - self.pond_c[0], z - self.pond_c[1]) < self.pond_r * 1.4 && h < self.pond_level + 0.04 { return false; }
-        if self.normal(x, z)[1] < 0.78 { return false; }
-        !self.obstacles.iter().any(|o| len2(x - o[0], z - o[1]) < o[2])
+        if self.normal(x, z)[1] < 0.64 { return false; }
+        self.clear(x, z, 0.3)
+    }
+    /// ground a body can stand on, ignoring trunks and rocks (those are handled by collision): dry, on the island, not a cliff
+    pub fn ground_ok(&self, x: f32, z: f32) -> bool {
+        if x.abs() > HALF - 2.0 || z.abs() > HALF - 2.0 { return false; }
+        let h = self.height(x, z);
+        if h < SEA + 0.12 { return false; }
+        if len2(x - self.pond_c[0], z - self.pond_c[1]) < self.pond_r * 1.4 && h < self.pond_level + 0.04 { return false; }
+        self.normal(x, z)[1] >= 0.64
+    }
+    /// is a round body of radius r at (x, z) clear of every trunk, rock and bush?
+    pub fn clear(&self, x: f32, z: f32, r: f32) -> bool {
+        !self.obstacles.iter().any(|o| len2(x - o[0], z - o[1]) < o[2] + r)
+    }
+    /// slide a round body of radius r out of anything solid it overlaps; returns the push (x, z)
+    pub fn collide(&self, x: f32, z: f32, r: f32) -> (f32, f32) {
+        let (mut px, mut pz) = (x, z);
+        for _ in 0..3 {
+            let mut moved = false;
+            for o in &self.obstacles {
+                let (dx, dz) = (px - o[0], pz - o[1]);
+                let d = len2(dx, dz); let min = o[2] + r;
+                if d < min {
+                    let (nx, nz) = if d > 1e-4 { (dx / d, dz / d) } else { (1.0, 0.0) };
+                    px = o[0] + nx * min; pz = o[1] + nz * min; moved = true;
+                }
+            }
+            if !moved { break; }
+        }
+        (px - x, pz - z)
     }
     /// first hit of a ray with the ground or water: (point, is_water)
     pub fn raycast(&self, ro: V3, rd: V3) -> Option<(V3, bool)> {

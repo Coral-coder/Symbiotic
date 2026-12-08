@@ -70,6 +70,23 @@ fn main() {
         println!("worst nest penetration {:.3}", worst);
         shot(&mut e, "nest_bed");
     }
+    if want("roam") {
+        // let him live for a while and measure how far his body ever gets into a trunk, rock or bush, and how far he roams
+        e.game.energy = 0.9; e.game.happiness = 0.9;
+        let start = e.game.pos; let mut worst = 0.0f32; let mut far = 0.0f32; let mut sniffs = 0; let mut was = false; let mut maxh = 0.0f32; let h0 = start[1];
+        for i in 0..3600 {
+            run(&mut e, 0.5);
+            let g = &e.game; let r = g.radii()[0] * 0.95;
+            for o in &e.world.obstacles { let d = ((g.pos[0] - o[0]).powi(2) + (g.pos[2] - o[1]).powi(2)).sqrt(); worst = worst.max(o[2] + r - d); }
+            far = far.max(((g.pos[0] - start[0]).powi(2) + (g.pos[2] - start[2]).powi(2)).sqrt());
+            maxh = maxh.max(g.pos[1] - h0);
+            let sn = g.nod > 0.1; if sn && !was { sniffs += 1; } was = sn;
+            if i == 3599 { e.game.energy = 0.9; }
+            e.game.energy = 0.9; e.game.happiness = 0.9; e.game.hunger = 0.1;
+        }
+        println!("roam: worst overlap {:.3} m, farthest {:.1} m, highest climb {:.1} m, nose-downs {}", worst, far, maxh, sniffs);
+        shot(&mut e, "roam");
+    }
     if want("ground") {
         e.game.energy = 0.1; e.game.cam_dist = 3.0; e.game.cam_pitch = 0.5;
         // find a sloped walkable spot near the start and put him there
@@ -98,6 +115,7 @@ fn main() {
                 let mut fl = q_rot(qi, sub(f, c));
                 let rest = [h[0] * 1.15, -shape_y * 0.97, h[2] * 1.15]; let _ = sxz;
                 let mut d = sub(fl, rest); let reach = (d[0] * d[0] + d[2] * d[2]).sqrt();
+                if std::env::var("DBG").is_ok() { eprintln!("  foot{k} d {:+.3} {:+.3} {:+.3} reach {:.3}", d[0], d[1], d[2], reach); }
                 if reach > 0.13 { d[0] *= 0.13 / reach; d[2] *= 0.13 / reach; }
                 d[1] = d[1].clamp(symbiotic_engine::FOOT_DOWN, symbiotic_engine::FOOT_UP);
                 fl = add(rest, d);
@@ -210,7 +228,9 @@ fn main() {
         run(&mut e, 6.0); shot(&mut e, "family_visitor");
         // the egg hatches
         if let Some(p) = e.game.pals[2].as_mut() { p.hatch = 1.0; }
-        e.game.cam_dist = 4.0;
+        let (bp, r) = (e.game.pos, e.game.right());
+        if let Some(p) = e.game.pals[2].as_mut() { p.pos = [bp[0] - r[0] * 0.9, bp[1], bp[2] - r[2] * 0.9]; p.pos[1] = w.height(p.pos[0], p.pos[2]); }
+        e.game.cam_dist = 3.2;
         run(&mut e, 1.0); shot(&mut e, "family_egg");
         e.game.set_pal(w, 2, PAL_BABY, [195.0, 340.0, 40.0], 0.7, 0.0, [0.0; 4], [1.0, 0.3]);
         run(&mut e, 0.3); shot(&mut e, "family_hatch");

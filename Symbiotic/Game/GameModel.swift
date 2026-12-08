@@ -48,6 +48,12 @@ final class GameModel {
     var popups: [ScorePopup] = []
     var results: GameResult?
     var banner: Banner?
+    /// What he is thinking about right now (needs, his musings, or today's news), shown in a thought bubble.
+    var thought: String?
+    @ObservationIgnored var headlines: [String] = []
+    @ObservationIgnored var lastThought: CFTimeInterval = 0
+    @ObservationIgnored var lastNewsFetch: Date = .distantPast
+    @ObservationIgnored var fetchingNews = false
 
     /// Level, streak, goals, best scores and hats for the active creature.
     var progress = PlayerProgress()
@@ -370,6 +376,7 @@ final class GameModel {
         decayLive(creature)
         pushNeeds(engine)
         tickEggs(engine)
+        tickThoughts(creature, now: now)
 
         if dirty, now - lastSave >= 10 {
             save()

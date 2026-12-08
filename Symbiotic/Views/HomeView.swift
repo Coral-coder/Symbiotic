@@ -8,6 +8,12 @@ struct HomeView: View {
     @AppStorage("activeCreatureID") private var activeCreatureIDString: String = ""
     @State private var model = GameModel()
     @State private var sheet: HomeSheet?
+    /// The main menu shows every time the app opens, and from the menu button in the corner.
+    @State private var showMenu = true
+    /// Adopting another creature from the menu while one already lives here.
+    @State private var adoptingNew = false
+    @State private var showSettings = false
+    @State private var confirmRegenerate = false
 
     private var activeCreature: Creature? {
         if let id = UUID(uuidString: activeCreatureIDString),
@@ -22,10 +28,14 @@ struct HomeView: View {
             EngineContainer(creature: activeCreature, model: model)
                 .ignoresSafeArea()
 
-            if let creature = activeCreature {
+            if let creature = activeCreature, !adoptingNew {
                 if model.activeGame == nil && model.results == nil {
-                    CareHUD(creature: creature, model: model) { sheet = $0 }
+                    CareHUD(creature: creature, model: model, open: { sheet = $0 }, menu: { showMenu = true })
                         .transition(.opacity)
+                    if let thought = model.thought, !showMenu {
+                        ThoughtBubble(text: thought)
+                            .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
+                    }
                 }
                 GameHUD(model: model)
                 if let result = model.results {
@@ -38,12 +48,43 @@ struct HomeView: View {
                     BannerView(banner: banner)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
-            } else {
-                AdoptionOverlay(model: model) { name, palette in
+            } else if !showMenu {
+                AdoptionOverlay(model: model, onAdopt: { name, palette in
                     adopt(name: name, palette: palette)
-                }
+                }, onCancel: adoptingNew ? {
+                    adoptingNew = false
+                    model.bind(creature: activeCreature, context: modelContext)
+                } : nil)
                 .transition(.opacity)
             }
+
+            if showMenu {
+                MainMenuView(
+                    hasCreature: activeCreature != nil,
+                    name: activeCreature?.name,
+                    onPlay: { showMenu = false },
+                    onAdopt: {
+                        adoptingNew = activeCreature != nil
+                        showMenu = false
+                    },
+                    onRegenerate: { confirmRegenerate = true },
+                    onSettings: { showSettings = true })
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.5), value: showMenu)
+        .animation(.easeInOut(duration: 0.35), value: adoptingNew)
+        .animation(.spring(duration: 0.45), value: model.thought)
+        .confirmationDialog("Give \(activeCreature?.name ?? "Bubble") a brand new island?", isPresented: $confirmRegenerate, titleVisibility: .visible) {
+            Button("New island") { regenerateWorld() }
+            Button("Keep this one", role: .cancel) {}
+        } message: {
+            Text("Everyone moves to a freshly grown island. The old one can't be brought back.")
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsSheet(model: model)
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
         }
         .animation(.easeInOut(duration: 0.35), value: activeCreature?.id)
         .animation(.easeInOut(duration: 0.3), value: model.activeGame)
@@ -94,6 +135,15 @@ struct HomeView: View {
         }
     }
 
+    private func regenerateWorld() {
+        let seed = Int.random(in: 1...99_999_999)
+        for member in model.household() { member.worldSeed = seed }
+        activeCreature?.worldSeed = seed
+        try? modelContext.save()
+        model.bind(creature: activeCreature, context: modelContext)
+        showMenu = false
+    }
+
     private func adopt(name: String, palette: CreaturePalette) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let creature = Creature(
@@ -104,8 +154,9 @@ struct HomeView: View {
             pattern: .plain,
             shape: .blob
         )
-        // Keep the island that was showing behind the adoption screen.
-        creature.worldSeed = Int(model.adoptionSeed)
+        // Keep the island that was showing behind the adoption screen; a new friend joins the island everyone lives on.
+        creature.worldSeed = adoptingNew ? Int(model.worldSeed(for: activeCreature)) : Int(model.adoptionSeed)
+        adoptingNew = false
         modelContext.insert(creature)
         try? modelContext.save()
         activeCreatureIDString = creature.id.uuidString
@@ -118,6 +169,7 @@ struct HomeView: View {
 private struct AdoptionOverlay: View {
     let model: GameModel
     let onAdopt: (String, CreaturePalette) -> Void
+    var onCancel: (() -> Void)? = nil
 
     @State private var name = "Bubble"
     @State private var selected = CreaturePalette.all[0]
@@ -185,6 +237,12 @@ private struct AdoptionOverlay: View {
                         .foregroundStyle(Color.white)
                 }
                 .buttonStyle(.plain)
+
+                if let onCancel {
+                    Button("Not now", action: onCancel)
+                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding(22)
             .frame(maxWidth: 420)
@@ -209,6 +267,7 @@ private struct CareHUD: View {
     let creature: Creature
     let model: GameModel
     let open: (HomeSheet) -> Void
+    let menu: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -236,6 +295,7 @@ private struct CareHUD: View {
                 }
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 10) {
+                    RoundIconButton(symbol: "line.3.horizontal", label: "Menu", action: menu)
                     Button {
                         open(.goals)
                     } label: {

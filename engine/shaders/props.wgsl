@@ -22,6 +22,23 @@ fn place(i: VI) -> vec3f {
     let flutter = sin(t * 5.3 + dot(i.p, vec3f(3.1, 2.3, 2.7)) + i.im.w * 9.) * .012 * ww * length(w);
     wp += vec3f(sway.x, -dot(sway, sway) * .3, sway.y) + vec3f(flutter, flutter * .6, -flutter);
   }
+  // leaves and stems give way to Bubble and his friends: bend away from each body sphere, more at the tips
+  if (ww > 0.) {
+    var push = vec3f(0.);
+    for (var k = 0; k < 8; k++) {
+      let s = g.sph[k];
+      if (s.w < .08) { continue; }
+      let d = wp - s.xyz;
+      let reach = s.w * 1.45 + .06;
+      let dl = length(d);
+      if (dl < reach && dl > 1e-4) {
+        let hd = normalize(vec3f(d.x, 0., d.z) + vec3f(1e-4, 0., 0.));
+        let k2 = (reach - dl) / reach;
+        push += hd * k2 * reach * .9 + vec3f(0., -k2 * s.w * .35, 0.);
+      }
+    }
+    wp += push * min(ww * 1.4, 1.);
+  }
   let m = u32(round(i.c.w * 255. / 32.));
   if (m == 5u) { wp.y += sin(g.cam.w * 1.1 + i.im.w) * .008; }
   return wp;

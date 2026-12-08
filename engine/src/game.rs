@@ -44,8 +44,8 @@ pub const HIPS: [V3; 4] = [[-0.19, -0.16, 0.16], [0.19, -0.16, 0.16], [-0.19, -0
 const PAIR: [usize; 4] = [0, 1, 1, 0];
 pub const STAND: f32 = 0.317;
 /// how far a drawn foot may sit below / above its rest spot under the body; nubs never stretch further
-pub const FOOT_DOWN: f32 = -0.075;
-pub const FOOT_UP: f32 = 0.12;
+pub const FOOT_DOWN: f32 = -0.25;
+pub const FOOT_UP: f32 = 0.3;
 
 /// a blob's body radii at rest, grown and rounded
 pub fn radii(size: f32, plump: f32) -> V3 { [0.36 * size * (1.0 + 0.14 * plump), 0.31 * size * (1.0 - 0.04 * plump), 0.34 * size * (1.0 + 0.14 * plump)] }
@@ -99,6 +99,14 @@ pub struct Game {
     pub lean: [f32; 2], lean_v: [f32; 2],
     /// a little of the hill's slope, so on a hillside he stands like something standing on a hill
     pub slope_tilt: [f32; 2],
+    /// his weight shifts uphill on a slope (world offset of the body over his feet)
+    pub cog: V3,
+    /// walking pace: 1 for an amble, more for a curious trot
+    trot: f32,
+    /// nose to the ground, sniffing something interesting
+    sniff_t: f32, sniff_at: V3,
+    /// how far the nose is tipped down (sniffing)
+    pub nod: f32,
     pub lift: f32,
     pub nub: V3, nub_v: V3, prev_vel: V3,
     pub wob: f32, pub wob_ph: f32, pub wob_dir: V3,
@@ -146,7 +154,7 @@ impl Game {
         let mut g = Game {
             t: 0.0, rng: CRng::new(rng), pos, yaw, vel: [0.0; 3], speed: 0.0, feet: [Foot::default(); 4], last_pair: 0,
             mode: Mode::Idle, mode_t: 1.5, target: pos, has_target: false,
-            sq: 1.0, sq_v: 0.0, lean: [0.0; 2], lean_v: [0.0; 2], slope_tilt: [0.0; 2], lift: 0.0, nub: [0.0; 3], nub_v: [0.0; 3], prev_vel: [0.0; 3], wob: 0.0, wob_ph: 0.0, wob_dir: [0.0, 1.0, 0.0],
+            sq: 1.0, sq_v: 0.0, lean: [0.0; 2], lean_v: [0.0; 2], slope_tilt: [0.0; 2], cog: [0.0; 3], trot: 1.0, sniff_t: 0.0, sniff_at: [0.0; 3], nod: 0.0, lift: 0.0, nub: [0.0; 3], nub_v: [0.0; 3], prev_vel: [0.0; 3], wob: 0.0, wob_ph: 0.0, wob_dir: [0.0, 1.0, 0.0],
             body_h: STAND, body_hv: 0.0, hop_y: 0.0, hop_v: 0.0,
             blink: 0.0, next_blink: 2.0, look: [0.0; 2], look_target: [0.0; 3],
             happy_eyes: 0.0, mouth_open: 0.0, smile: 0.6, blush: 0.0, sleep_k: 0.0, surprise: 0.0,
@@ -181,7 +189,7 @@ impl Game {
     }
 
     fn body_q(&self) -> Q {
-        let (lx, lz) = (self.lean[0] + self.slope_tilt[0], self.lean[1] + self.slope_tilt[1]);
+        let (lx, lz) = (self.lean[0] + self.slope_tilt[0], self.lean[1] + self.slope_tilt[1] + self.nod);
         q_mul(q_yaw(self.yaw), q_mul(q_axis([1.0, 0.0, 0.0], lz), q_axis([0.0, 0.0, 1.0], -lx)))
     }
     pub fn fwd(&self) -> V3 { [self.yaw.sin(), 0.0, self.yaw.cos()] }
@@ -213,13 +221,18 @@ impl Game {
     pub fn celebrate_pub(&mut self) { if self.mode != Mode::Sleep { self.celebrate_t = 2.6; } }
     pub fn look_at_pub(&mut self, p: V3) { if self.mode != Mode::Sleep { self.look_target = p; } }
     pub fn kick_ball_pub(&mut self, v: V3) { if let Some(b) = self.ball.as_mut() { b.1 = v; } }
-    pub fn body_center(&self) -> V3 { add(self.pos, [0.0, self.body_h + self.hop_y, 0.0]) }
+    pub fn body_center(&self) -> V3 { add(self.pos, [self.cog[0], self.body_h + self.hop_y, self.cog[2]]) }
     /// where a foot wants to stand: under its hip, splayed a little, led by the velocity
     fn ideal_foot(&self, w: &World, k: usize, lead: f32) -> V3 {
         let hp = self.hip(k);
         // feet sit right at the rim of the blob so only their tips peek out
         let splay = 1.45;
-        let off = add(mul(self.right(), hp[0] * splay), mul(self.fwd(), hp[2] * 1.35));
+        // the leg points out of the body as it is tilted on the hill, so the foot lands where that leg points,
+        // under his shifted weight: the downhill legs reach out, the uphill legs tuck in
+        let (lx, lz) = (self.slope_tilt[0], self.slope_tilt[1]);
+        let q = q_mul(q_yaw(self.yaw), q_mul(q_axis([1.0, 0.0, 0.0], lz), q_axis([0.0, 0.0, 1.0], -lx)));
+        let off = q_rot(q, [hp[0] * splay, -self.stand(), hp[2] * 1.35]);
+        let off = [off[0] + self.cog[0], 0.0, off[2] + self.cog[2]];
         let mut p = add(add(self.pos, off), mul(self.vel, lead));
         p[1] = w.floor(p[0], p[2]).max(w.water_at(p[0], p[2]).unwrap_or(-99.0));
         p
@@ -229,7 +242,7 @@ impl Game {
         for k in 0..4 { let f = self.ideal_foot(w, k, 0.0); self.feet[k] = Foot { pos: f, from: f, to: f, t: 1.0, swing: false, dur: 0.2 }; }
     }
 
-    pub fn set_mode(&mut self, m: Mode, t: f32) { self.mode = m; self.mode_t = t; }
+    pub fn set_mode(&mut self, m: Mode, t: f32) { if m != Mode::Wander { self.trot = 1.0; } self.mode = m; self.mode_t = t; }
 
     // ---------- input ----------
     pub fn touch(&mut self, w: &World, phase: i32, id: i64, x: f32, y: f32, vw: f32, vh: f32) {
@@ -621,18 +634,43 @@ impl Game {
                 self.has_target = false;
                 if self.mode_t <= 0.0 && self.pet_t <= 0.0 && self.play == Play::None {
                     let r = self.rng.f();
-                    if self.happiness > 0.65 && r < 0.18 && !sleepy { self.set_mode(Mode::Hop, 1.2); self.hop(3.6); }
+                    if self.happiness > 0.65 && r < 0.14 && !sleepy { self.set_mode(Mode::Hop, 1.2); self.hop(3.6); }
+                    else if r < 0.3 && !sleepy {
+                        // sniff the ground just ahead
+                        let a = self.yaw + self.rng.r(-0.7, 0.7);
+                        self.sniff_at = [self.pos[0] + a.sin() * 0.7, w.height(self.pos[0] + a.sin() * 0.7, self.pos[2] + a.cos() * 0.7) + 0.05, self.pos[2] + a.cos() * 0.7];
+                        self.sniff_t = self.rng.r(1.6, 2.6);
+                        self.set_mode(Mode::Idle, self.sniff_t + self.rng.r(0.3, 1.0));
+                    }
                     else { self.pick_wander(w); }
                 }
-                // glance around now and then
-                if self.rng.chance(dt * 0.4) { let a = self.rng.r(0.0, TAU); self.look_target = add(self.pos, [a.cos() * 4.0, 0.6, a.sin() * 4.0]); }
+                // glance around now and then, sometimes a quick double take
+                if self.sniff_t <= 0.0 && self.rng.chance(dt * 0.7) {
+                    let a = self.rng.r(0.0, TAU); let h = self.rng.r(0.2, 1.6);
+                    self.look_target = add(self.pos, [a.cos() * 4.0, h, a.sin() * 4.0]);
+                    if self.rng.chance(0.2) { self.surprise = self.surprise.max(0.25); }
+                }
             }
             Mode::Hop => { if self.mode_t <= 0.0 { self.set_mode(Mode::Idle, self.rng.r(1.0, 3.0)); } }
             Mode::Wander | Mode::GoTo => {
                 if !self.has_target || self.mode_t <= 0.0 || len2(self.target[0] - self.pos[0], self.target[2] - self.pos[2]) < 0.35 {
-                    self.has_target = false;
-                    let rest = if sleepy { self.rng.r(3.0, 6.0) } else { self.rng.r(1.5, 5.0) };
+                    let arrived = self.has_target;
+                    self.has_target = false; self.trot = 1.0;
+                    let rest = if sleepy { self.rng.r(3.0, 6.0) } else { self.rng.r(0.8, 3.0) };
                     self.set_mode(Mode::Idle, rest);
+                    if arrived && !sleepy && self.rng.chance(0.45) {
+                        let a = self.yaw + self.rng.r(-0.5, 0.5);
+                        let (x, z) = (self.pos[0] + a.sin() * 0.65, self.pos[2] + a.cos() * 0.65);
+                        self.sniff_at = [x, w.height(x, z) + 0.05, z]; self.sniff_t = self.rng.r(1.4, 2.4);
+                        self.set_mode(Mode::Idle, self.sniff_t + rest * 0.5);
+                    }
+                } else if self.mode == Mode::Wander && self.rng.chance(dt * 0.08) && self.trot <= 1.0 {
+                    // stop short to check something out on the way
+                    self.has_target = false;
+                    let a = self.yaw + self.rng.r(-0.9, 0.9);
+                    let (x, z) = (self.pos[0] + a.sin() * 0.7, self.pos[2] + a.cos() * 0.7);
+                    self.sniff_at = [x, w.height(x, z) + 0.05, z]; self.sniff_t = self.rng.r(1.2, 2.0);
+                    self.set_mode(Mode::Idle, self.sniff_t + 0.4);
                 }
             }
             Mode::Food => {
@@ -701,20 +739,33 @@ impl Game {
     }
 
     fn pick_wander(&mut self, w: &World) {
-        // wander somewhere interesting: a flower patch, the pond's edge, a berry bush, or just nearby
-        for _ in 0..30 {
+        // wander somewhere interesting: a flower patch, the pond's edge, a berry bush, the foot of a tree or rock, a
+        // rise in the ground with a view, or just off into the meadow. Happy, rested Bubble roams farther.
+        let bold = sat(0.4 + self.happiness * 0.6) * sat(self.energy * 2.0);
+        let far = 9.0 + 9.0 * bold;
+        for _ in 0..40 {
             let r = self.rng.f();
-            let c = if r < 0.3 && !w.patches.is_empty() { w.patches[self.rng.i(w.patches.len())].0 }
-                else if r < 0.45 { [w.pond_c[0], 0.0, w.pond_c[1]] }
-                else if r < 0.55 && !w.berry_bushes.is_empty() { w.berry_bushes[self.rng.i(w.berry_bushes.len())] }
-                else { self.pos };
-            let a = self.rng.r(0.0, TAU); let d = if r < 0.55 && r >= 0.3 && r < 0.45 { w.pond_r + self.rng.r(1.0, 2.0) } else { self.rng.r(1.0, 4.5) };
+            let (c, d) = if r < 0.2 && !w.patches.is_empty() { (w.patches[self.rng.i(w.patches.len())].0, self.rng.r(0.5, 2.5)) }
+                else if r < 0.3 { ([w.pond_c[0], 0.0, w.pond_c[1]], w.pond_r + self.rng.r(1.0, 2.0)) }
+                else if r < 0.38 && !w.berry_bushes.is_empty() { (w.berry_bushes[self.rng.i(w.berry_bushes.len())], self.rng.r(1.2, 2.0)) }
+                else if r < 0.55 && !w.obstacles.is_empty() { let o = w.obstacles[self.rng.i(w.obstacles.len())]; ([o[0], 0.0, o[1]], o[2] + 0.75) }
+                else if r < 0.7 {
+                    // the highest ground nearby: go see the view
+                    let mut best = self.pos; let mut bh = w.height(self.pos[0], self.pos[2]);
+                    for _ in 0..10 { let a = self.rng.r(0.0, TAU); let dd = self.rng.r(4.0, far); let q = [self.pos[0] + a.cos() * dd, 0.0, self.pos[2] + a.sin() * dd]; let h = w.height(q[0], q[2]); if h > bh && w.walkable(q[0], q[2]) { bh = h; best = q; } }
+                    (best, self.rng.r(0.0, 0.8))
+                }
+                else { (self.pos, self.rng.r(3.0, far)) };
+            let a = self.rng.r(0.0, TAU);
             let p = [c[0] + a.cos() * d, 0.0, c[2] + a.sin() * d];
-            if len2(p[0] - self.pos[0], p[2] - self.pos[2]) > 14.0 || len2(p[0] - self.pos[0], p[2] - self.pos[2]) < 1.5 { continue; }
+            let dist = len2(p[0] - self.pos[0], p[2] - self.pos[2]);
+            if dist > far + 2.0 || dist < 1.5 { continue; }
             if !w.walkable(p[0], p[2]) { continue; }
             self.target = [p[0], w.height(p[0], p[2]), p[2]]; self.has_target = true;
             self.look_target = add(self.target, [0.0, 0.4, 0.0]);
-            self.set_mode(Mode::Wander, 20.0);
+            // a long way off and in a good mood: trot there
+            self.trot = if dist > 6.0 && self.rng.chance(0.35 + 0.4 * bold) && self.energy > 0.4 { 1.7 } else { 1.0 };
+            self.set_mode(Mode::Wander, 8.0 + dist * 1.6);
             return;
         }
         self.set_mode(Mode::Idle, 2.0);
@@ -729,24 +780,28 @@ impl Game {
             let d = len(to);
             if d > 0.05 {
                 let mut dir = mul(to, 1.0 / d);
-                // steer around trunks and rocks
+                // steer around trunks, rocks and bushes: feel ahead for anything close in the way and curve past it
+                let br = self.radii()[0] * 1.05;
                 for o in &w.obstacles {
                     let rel = [o[0] - self.pos[0], 0.0, o[1] - self.pos[2]];
-                    let dist = len(rel); let clear = o[2] + 0.55;
-                    if dist < clear + 1.2 && dot(rel, dir) > 0.0 {
+                    let dist = len(rel); let clear = o[2] + br + 0.15;
+                    if dist < clear + 1.3 && dot(rel, dir) > -0.2 * dist {
                         let side = cross(rel, [0.0, 1.0, 0.0]);
                         let s = if dot(side, dir) > 0.0 { 1.0 } else { -1.0 };
-                        let push = sat((clear + 1.2 - dist) / 1.2);
-                        dir = norm(add(dir, mul(norm(side), s * push * 1.6)));
+                        let push = sat((clear + 1.3 - dist) / 1.3);
+                        dir = norm(add(dir, mul(norm(side), s * push * 1.8)));
                     }
                 }
-                let sp = base * sstep(0.0, 0.9, d);
+                // hills: a touch quicker going down, a touch slower climbing, never shy of a slope
+                let n = w.normal(self.pos[0], self.pos[2]);
+                let down = dot([n[0], 0.0, n[2]], dir);
+                let sp = base * sstep(0.0, 0.9, d) * (1.0 + clamp(down * 1.6, -0.25, 0.35)) * self.trot;
                 want = mul(dir, sp);
             }
         }
-        // keep out of water and off steep ground: look ahead
+        // keep out of water and off cliffs: look ahead (trunks and rocks are handled by steering and collision)
         let ahead = add(self.pos, mul(want, 0.5));
-        if len(want) > 0.01 && !w.walkable(ahead[0], ahead[2]) {
+        if len(want) > 0.01 && !w.ground_ok(ahead[0], ahead[2]) {
             want = [0.0; 3];
             if self.mode == Mode::Wander || self.mode == Mode::GoTo { self.has_target = false; }
         }
@@ -755,8 +810,20 @@ impl Game {
         let k = damp(acc, dt);
         self.vel = lerp3(self.vel, want, k);
         self.speed = len(self.vel);
-        let np = add(self.pos, mul(self.vel, dt));
-        if w.walkable(np[0], np[2]) || !w.walkable(self.pos[0], self.pos[2]) { self.pos = np; } else { self.vel = [0.0; 3]; self.speed = 0.0; }
+        let mut np = add(self.pos, mul(self.vel, dt));
+        if !(w.ground_ok(np[0], np[2]) || !w.ground_ok(self.pos[0], self.pos[2])) { np = self.pos; self.vel = [0.0; 3]; }
+        // solid things: his round body slides along a trunk or rock instead of passing through it
+        let br = self.radii()[0] * 0.95;
+        let (cx, cz) = w.collide(np[0], np[2], br);
+        if cx != 0.0 || cz != 0.0 {
+            np[0] += cx; np[2] += cz;
+            // lose the part of the velocity going into it, and give a little squish on a hard bump
+            let nn = norm([cx, 0.0, cz]);
+            let into = dot(self.vel, nn);
+            if into < 0.0 { self.vel = sub(self.vel, mul(nn, into)); if into < -0.6 { self.sq_v -= 0.4; self.wob = self.wob.max(0.3); } }
+        }
+        self.pos = np;
+        self.speed = len(self.vel);
         self.pos[1] = w.height(self.pos[0], self.pos[2]);
         // turn toward motion (or toward what we look at when standing)
         let face = if self.speed > 0.08 { self.vel[0].atan2(self.vel[2]) } else {
@@ -848,7 +915,7 @@ impl Game {
         let ground = if planted.is_empty() { under } else {
             let avg = planted.iter().sum::<f32>() / planted.len() as f32;
             let lo = planted.iter().cloned().fold(f32::MAX, f32::min);
-            mix(mix(avg, lo, 0.65), under, 0.3)
+            mix(mix(avg, lo, 0.82), under, 0.2)
         };
         // never sink into the nest under the body (its rim, its bed): only what stands on the ground, since the
         // jelly may settle a little into a hillside
@@ -858,11 +925,19 @@ impl Game {
             if w.floor(x, z) > w.height(x, z) + 1e-3 { solid = solid.max(w.floor(x, z)); }
         }
         let ground = ground.max(solid - 0.03).max(under - 0.03);
-        // lean with the hill by half its slope (body frame), eased
+        // balance on a hill: the ground's normal leans downhill, so he leans the other way, into the hill, and his
+        // weight slides uphill over his feet, the way an animal keeps its center of gravity over its footing.
+        // Climbing he tips forward into the climb, going down he sits back.
         let n = w.normal(self.pos[0], self.pos[2]);
-        let want = [dot(n, self.right()).clamp(-0.5, 0.5).asin() * 0.4, dot(n, self.fwd()).clamp(-0.5, 0.5).asin() * 0.4];
+        let (nr, nf) = (dot(n, self.right()).clamp(-0.7, 0.7).asin(), dot(n, self.fwd()).clamp(-0.7, 0.7).asin());
+        let pace = sat(self.speed / 1.2);
+        let want = [-nr * 0.35, -nf * (0.35 + 0.3 * pace)];
         let want = if self.mode == Mode::Sleep { [0.0; 2] } else { want };
-        for i in 0..2 { self.slope_tilt[i] += (want[i].clamp(-0.1, 0.1) - self.slope_tilt[i]) * damp(6.0, dt); }
+        for i in 0..2 { self.slope_tilt[i] += (want[i].clamp(-0.2, 0.2) - self.slope_tilt[i]) * damp(5.0, dt); }
+        let up_hill = [-n[0], 0.0, -n[2]];
+        let shift = if self.mode == Mode::Sleep { 0.0 } else { 0.14 * self.radii()[0] };
+        let want_cog = mul(up_hill, shift);
+        self.cog = lerp3(self.cog, want_cog, damp(4.0, dt));
         let bob = if self.speed > 0.05 { (self.t * 12.0 * self.speed.min(2.0)).sin().abs() * 0.025 * self.speed.min(1.5) } else { 0.0 };
         let target_h = (ground - self.pos[1]) + stand * (0.5 + 0.5 * self.sq) + bob;
         self.body_hv += ((target_h - self.body_h) * 120.0 - self.body_hv * 14.0) * dt;
@@ -891,6 +966,14 @@ impl Game {
             self.hop_v -= 14.0 * dt; self.hop_y += self.hop_v * dt;
             if self.hop_y <= 0.0 { self.hop_y = 0.0; if self.hop_v < -1.0 { self.sq_v -= self.hop_v.abs() * 1.2; } self.hop_v = 0.0; }
         }
+        // sniffing: tip the nose down toward the spot, with small quick bobs
+        if self.sniff_t > 0.0 {
+            self.sniff_t -= dt;
+            self.look_target = self.sniff_at;
+            if self.rng.chance(dt * 3.0) { self.sq_v -= 0.25; }
+        }
+        let nod_want = if self.sniff_t > 0.0 && self.mode != Mode::Sleep { 0.2 + (self.t * 13.0).sin() * 0.035 } else { 0.0 };
+        self.nod += (nod_want - self.nod) * damp(7.0, dt);
         // lean spring
         for i in 0..2 {
             self.lean_v[i] += (-self.lean[i] * 60.0 - self.lean_v[i] * 7.0) * dt;
