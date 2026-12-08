@@ -70,6 +70,26 @@ fn main() {
         println!("worst nest penetration {:.3}", worst);
         shot(&mut e, "nest_bed");
     }
+    if want("clear") {
+        // put a big tree between the camera and Bubble, then shoot with the clear view on, off, and zoomed far out
+        let w = &e.world as *const symbiotic_engine::world::World; let w = unsafe { &*w };
+        let start = e.game.pos;
+        let mut best = None; let mut bd = f32::MAX;
+        for o in &w.obstacles { if o[2] < 0.45 { continue; } let d = ((o[0] - start[0]).powi(2) + (o[1] - start[2]).powi(2)).sqrt(); if d < bd { bd = d; best = Some(*o); } }
+        let o = best.unwrap();
+        let mut placed = false;
+        for a in 0..24 { let ang = a as f32 * 0.26; let u = [ang.cos(), ang.sin()];
+            let (x, z) = (o[0] + u[0] * 3.0, o[1] + u[1] * 3.0);
+            if w.walkable(x, z) { e.game.pos = [x, w.height(x, z), z]; e.game.reset_feet(w); e.game.cam_yaw = (-u[0]).atan2(-u[1]); placed = true; break; } }
+        println!("clear: tree r {:.2} placed {}", o[2], placed);
+        e.game.energy = 0.05; e.game.set_mode(symbiotic_engine::game::Mode::Idle, 30.0);
+        e.game.cam_dist = 8.0; e.game.cam_pitch = 0.3;
+        run(&mut e, 0.5); e.game.cam_dist = 8.0;
+        e.game.clear_view = false; run(&mut e, 0.05); shot(&mut e, "clear_off");
+        e.game.clear_view = true; run(&mut e, 0.05); shot(&mut e, "clear_on");
+        e.game.cam_dist = 40.0; e.game.cam_pitch = 0.5; run(&mut e, 0.5); shot(&mut e, "clear_far");
+        e.game.cam_dist = 64.0; run(&mut e, 0.5); shot(&mut e, "zoom_max");
+    }
     if want("roam") {
         // let him live for a while and measure how far his body ever gets into a trunk, rock or bush, and how far he roams
         e.game.energy = 0.9; e.game.happiness = 0.9;

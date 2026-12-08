@@ -53,6 +53,17 @@ extension GameModel {
         }
     }
 
+    static let clearViewKey = "clearView"
+
+    /// Clear view: trees, bushes and rocks between the camera and Bubble aren't drawn while zoomed in (on unless turned off).
+    static var clearViewOn: Bool {
+        UserDefaults.standard.object(forKey: clearViewKey) == nil ? true : UserDefaults.standard.bool(forKey: clearViewKey)
+    }
+
+    func pushClearView(_ engine: OpaquePointer) {
+        sym_engine_set_clear_view(engine, GameModel.clearViewOn ? 1 : 0)
+    }
+
     /// Settings changed: drop what we have so the next thought uses the new choice.
     func newsSettingsChanged() {
         headlines = []

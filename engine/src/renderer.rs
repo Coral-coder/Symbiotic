@@ -412,6 +412,12 @@ impl Renderer {
             dynamic.push((self.berry_mesh + b.kind as usize, [b.p[0], b.p[1], b.p[2], 1.3 * pulse, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, 0.0]));
         }
         let hiding = game.play == crate::game::Play::Seek && game.seek_phase < 2;
+        // clear view: across the whole screen, nothing tall stands between the camera and Bubble
+        let clear = game.clear_view && !hiding && game.cam_dist <= crate::game::CLEAR_VIEW_DIST + 0.01;
+        let to_pet = sub(pet, cam.eye);
+        let view_dir = { let l = len(to_pet).max(1e-4); mul(to_pet, 1.0 / l) };
+        let pet_depth = dot(to_pet, view_dir);
+        let nest_mesh = mesh_index(Mk::Nest, 0);
         for pass in 0..2 {
             for (k, m) in self.meshes.iter().enumerate() {
                 if pass == 1 && !m.casts { continue; }
@@ -427,6 +433,7 @@ impl Renderer {
                         // small things between the camera and Bubble step aside so he is never hidden
                         // (the berry, the ball and Berry Rush berries are part of the game, so they always show)
                         if !hiding && ii < n_static && rad < 2.0 && dist < seg_len && blocks_view(cam.eye, pet, p, rad) { continue; }
+                        if clear && ii < n_static && k != nest_mesh && !m.small && rad >= 0.3 && dot(sub(p, cam.eye), view_dir) < pet_depth - 0.6 { continue; }
                     }
                     if !in_frustum(pl, p, rad) { continue; }
                     if self.scratch.len() >= self.inst_cap { break; }

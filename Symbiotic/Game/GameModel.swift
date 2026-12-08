@@ -165,6 +165,11 @@ final class GameModel {
         }
     }
 
+    /// The Clear view setting changed: tell the engine now.
+    func clearViewChanged() {
+        if let engine = view?.engine { pushClearView(engine) }
+    }
+
     private func engineReady(_ engine: OpaquePointer) {
         isSleeping = sym_engine_is_sleeping(engine) != 0
         pushCreature(engine)
@@ -174,6 +179,7 @@ final class GameModel {
         pushGrowth(engine)
         slots = [nil, nil, nil, nil]
         pushPals(engine)
+        pushClearView(engine)
         let now = CACurrentMediaTime()
         lastSecondTick = now
         lastClockPush = now

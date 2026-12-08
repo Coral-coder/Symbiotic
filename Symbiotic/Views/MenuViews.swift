@@ -183,6 +183,13 @@ struct SettingsSheet: View {
                 } footer: {
                     Text("Now and then he thinks about a headline from Google News. Filtering leaves out stories about violence, death and disasters.")
                 }
+                Section {
+                    Toggle("Hide trees in front of him", isOn: $clearView)
+                } header: {
+                    Text("Camera")
+                } footer: {
+                    Text("Trees, bushes and rocks between the camera and him aren't drawn, so he never disappears behind them. Zoom out past halfway and they come back.")
+                }
                 Section("Display") {
                     Toggle("Show frame rate", isOn: Binding(get: { model.showFPS }, set: { model.showFPS = $0 }))
                 }
@@ -192,5 +199,6 @@ struct SettingsSheet: View {
         }
         .onChange(of: newsThoughts) { _, _ in model.newsSettingsChanged() }
         .onChange(of: filterBadNews) { _, _ in model.newsSettingsChanged() }
+        .onChange(of: clearView) { _, _ in model.clearViewChanged() }
     }
 }

@@ -44,6 +44,11 @@ pub const HIPS: [V3; 4] = [[-0.19, -0.16, 0.16], [0.19, -0.16, 0.16], [-0.19, -0
 const PAIR: [usize; 4] = [0, 1, 1, 0];
 pub const STAND: f32 = 0.317;
 /// how far a drawn foot may sit below / above its rest spot under the body; nubs never stretch further
+/// closest and farthest the camera zooms; the old farthest (16) is now about halfway out
+pub const CAM_MIN: f32 = 3.2;
+pub const CAM_MAX: f32 = 64.0;
+/// zoomed out past this, the clear view switches off and the trees come back
+pub const CLEAR_VIEW_DIST: f32 = 16.0;
 pub const FOOT_DOWN: f32 = -0.25;
 pub const FOOT_UP: f32 = 0.3;
 
@@ -141,6 +146,8 @@ pub struct Game {
     pub events: u32,
     // camera
     pub cam_yaw: f32, pub cam_pitch: f32, pub cam_dist: f32, pub focus: V3, cam_idle: f32,
+    /// Clear view: nothing tall is drawn between the camera and Bubble (only while zoomed in to CLEAR_VIEW_DIST)
+    pub clear_view: bool,
     touch: Option<Touch>,
     pub view_w: f32, pub view_h: f32,
     pub cam: Cam,
@@ -166,7 +173,7 @@ impl Game {
             accessory: 0, pals: Default::default(), pal_touched: -1, size: 1.0, plump: 0.0, form: [0.0; 4], pattern: [0.0; 2],
             berry: None, ball: None, kicks: 0, particles: vec![], critters: vec![], ripples: vec![], tap_mark: None,
             hunger: 0.8, energy: 0.8, happiness: 0.8, hour: 13.0, events: 0,
-            cam_yaw: yaw + PI + 0.5, cam_pitch: 0.38, cam_dist: 7.0, focus: add(pos, [0.0, 0.5, 0.0]), cam_idle: 0.0,
+            cam_yaw: yaw + PI + 0.5, cam_pitch: 0.38, cam_dist: 7.0, focus: add(pos, [0.0, 0.5, 0.0]), cam_idle: 0.0, clear_view: true,
             touch: None, view_w: 390.0, view_h: 844.0,
             cam: Cam { eye: [0.0; 3], at: [0.0; 3], fov: 0.9, aspect, view: [0.0; 16], proj: [0.0; 16], vp: [0.0; 16] },
         };
@@ -284,7 +291,7 @@ impl Game {
             _ => { self.touch = None; self.pet_hand = None; }
         }
     }
-    pub fn zoom(&mut self, f: f32) { if f > 0.0 { self.cam_dist = clamp(self.cam_dist / f, 3.2, 16.0); self.cam_idle = 0.0; } }
+    pub fn zoom(&mut self, f: f32) { if f > 0.0 { self.cam_dist = clamp(self.cam_dist / f, CAM_MIN, CAM_MAX); self.cam_idle = 0.0; } }
 
     fn tap(&mut self, w: &World, x: f32, y: f32, on_bubble: bool) {
         if self.play == Play::Seek {

@@ -143,6 +143,8 @@ pub extern "C" fn sym_engine_touch(engine: *mut SymEngine, phase: i32, id: i64, 
     with(engine, |e| { let w = &e.world; e.game.touch(w, phase, id, x, y, vw, vh) })
 }
 #[no_mangle]
+pub extern "C" fn sym_engine_set_clear_view(engine: *mut SymEngine, on: i32) { with(engine, |e| e.game.clear_view = on != 0) }
+#[no_mangle]
 pub extern "C" fn sym_engine_zoom(engine: *mut SymEngine, factor: f32) { with(engine, |e| e.game.zoom(factor)) }
 #[no_mangle]
 pub extern "C" fn sym_engine_action(engine: *mut SymEngine, action: i32) { with(engine, |e| { let w = &e.world; e.game.action(w, action) }) }

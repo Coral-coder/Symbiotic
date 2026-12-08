@@ -37,6 +37,8 @@ void sym_engine_frame(SymEngine *engine, double dt);
 void sym_engine_touch(SymEngine *engine, int32_t phase, int64_t id, float x, float y, float view_w, float view_h);
 // pinch zoom: factor > 1 zooms in (pass the gesture's incremental scale).
 void sym_engine_zoom(SymEngine *engine, float factor);
+// Clear view: 1 hides trees, bushes and rocks between the camera and Bubble while zoomed in (default on), 0 shows them.
+void sym_engine_set_clear_view(SymEngine *engine, int32_t on);
 
 // care actions: 1 feed (drops a berry Bubble walks to and eats), 2 play (throws a ball),
 // 3 rest (Bubble curls up and sleeps), 4 wake.
