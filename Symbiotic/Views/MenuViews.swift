@@ -170,6 +170,7 @@ struct SettingsSheet: View {
     let model: GameModel
     @AppStorage(NewsService.enabledKey) private var newsThoughts = true
     @AppStorage(NewsService.filterKey) private var filterBadNews = true
+    @AppStorage(GameModel.clearViewKey) private var clearView = true
 
     var body: some View {
         NavigationStack {
