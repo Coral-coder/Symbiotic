@@ -19,7 +19,7 @@ struct B {
   face3: vec4f,     // surprise, sad, eager, sour
   face4: vec4f,     // chew (cheeks puffed), accessory (0 none, 1 sprout, 2 flower, 3 bow, 4 party hat, 5 crown), size, plump
   form: vec4f,      // grown features, 0..1: ears, tuft, antenna, tail
-  form2: vec4f,     // pattern (0 none, 1 spots, 2 stripes, 3 clouds, 4 hearts), pattern strength
+  form2: vec4f,     // pattern (0 none, 1 spots, 2 stripes, 3 clouds, 4 hearts), pattern strength, egg (1: an egg, no legs or face)
 }
 @group(1) @binding(0) var<uniform> b: B;
 
@@ -188,7 +188,14 @@ fn legs_sd(p: vec3f) -> f32 {
   }
   return d;
 }
-fn jelly(p: vec3f) -> f32 { return smin(body_sd(p), legs_sd(p), b.shape.w); }
+fn is_egg() -> bool { return b.form2.z > .5; }
+fn jelly(p: vec3f) -> f32 { if (is_egg()) { return egg_sd(p); } return smin(body_sd(p), legs_sd(p), b.shape.w); }
+// an egg: rounder at the bottom, a little pointed on top
+fn egg_sd(p: vec3f) -> f32 {
+  let r = b.shape.xyz;
+  let k = 1. - .22 * sat(p.y / r.y);
+  return sd_ell(vec3f(p.x / k, p.y, p.z / k), r) * mix(1., k, .5);
+}
 fn sdf(p: vec3f) -> f32 { return min(jelly(p), acc(p).x); }
 
 fn calc_n(p: vec3f) -> vec3f {
@@ -207,6 +214,7 @@ struct Face { col: vec3f, k: f32, gloss: f32 }
 
 fn paint_face(lp: vec3f) -> Face {
   var f: Face; f.col = vec3f(0.); f.k = 0.; f.gloss = 0.;
+  if (is_egg()) { return f; }
   let d = normalize(lp - vec3f(0., .02, -.02));
   if (d.z < .3) { return f; }
   let aa = .006;
@@ -411,12 +419,19 @@ struct FO { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 }
 
   // colour: a top to bottom gradient, accent on the legs and feet
   let db = body_sd(lp); let dl = legs_sd(lp);
-  let legk = ss(-.015, .05, db - dl);
+  let legk = select(ss(-.015, .05, db - dl), 0., is_egg());
   var alb = mix(b.col2.rgb, b.col1.rgb, ss(-b.shape.y * .9, b.shape.y * .8, lp.y));
   alb = mix(alb, b.col3.rgb, legk * .55);
   // his pattern, in the accent colour, a little deeper than it so it reads on any palette
   let pk = pattern_k(lp) * (1. - legk);
   alb = mix(alb, mix(b.col3.rgb, b.col2.rgb * .55, .35), pk * .85);
+  if (is_egg()) {
+    // a pale shell with soft spots in the parents' colours
+    let n = normalize(lp / b.shape.xyz);
+    let c = cells(n, 2.4);
+    let spot = ss(.36, .26, c.x);
+    alb = mix(vec3f(1., .96, .88), mix(b.col1.rgb, b.col3.rgb, step(.5, fract(c.y * 7.))), spot * .8);
+  }
   var face = paint_face(lp);
   alb = mix(alb, face.col, face.k);
   // a hat or flower: its own colour, no jelly glow through it

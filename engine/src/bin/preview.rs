@@ -187,6 +187,36 @@ fn main() {
         }
         e.game.size = 1.0; e.game.plump = 0.0; e.game.form = [0.0; 4]; e.game.pattern = [0.0; 2];
     }
+    if want("family") {
+        e.game.hour = 13.0;
+        let w = &e.world as *const _; let w = unsafe { &*w };
+        e.game.action(w, 3); e.game.action(w, 4);
+        e.game.set_mode(symbiotic_engine::game::Mode::Idle, 2.0);
+        run(&mut e, 1.0);
+        use symbiotic_engine::pals::*;
+        // a coral partner, a baby, an egg
+        e.game.set_pal(w, 0, PAL_PARTNER, [12.0, 345.0, 40.0], 0.95, 0.1, [0.0, 0.6, 0.0, 0.7], [1.0, 0.9]);
+        e.game.set_pal(w, 1, PAL_BABY, [200.0, 300.0, 30.0], 0.7, 0.0, [0.0; 4], [4.0, 0.3]);
+        e.game.set_pal(w, 2, PAL_EGG, [195.0, 340.0, 40.0], 1.0, 0.0, [0.0; 4], [1.0, 1.0]);
+        e.game.cam_dist = 5.5; e.game.cam_pitch = 0.3;
+        run(&mut e, 3.0);
+        shot(&mut e, "family_day");
+        e.game.action(w, 1); run(&mut e, 4.0); shot(&mut e, "family_feed");
+        e.game.action(w, 2); run(&mut e, 5.0); shot(&mut e, "family_ball");
+        e.game.pal_action(0, 1); run(&mut e, 6.0); shot(&mut e, "family_cuddle");
+        println!("events {:b}", e.game.events);
+        // a visitor walks in
+        e.game.set_pal(w, 3, PAL_VISITOR, [280.0, 160.0, 60.0], 1.0, 0.3, [0.8, 0.0, 0.0, 0.0], [2.0, 1.0]);
+        run(&mut e, 6.0); shot(&mut e, "family_visitor");
+        // the egg hatches
+        if let Some(p) = e.game.pals[2].as_mut() { p.hatch = 1.0; }
+        e.game.cam_dist = 4.0;
+        run(&mut e, 1.0); shot(&mut e, "family_egg");
+        e.game.set_pal(w, 2, PAL_BABY, [195.0, 340.0, 40.0], 0.7, 0.0, [0.0; 4], [1.0, 0.3]);
+        run(&mut e, 0.3); shot(&mut e, "family_hatch");
+        e.game.action(w, 3); e.game.hour = 21.5; run(&mut e, 14.0); shot(&mut e, "family_sleep");
+        println!("events {:b}", e.game.events);
+    }
     if want("rush") {
         e.game.hour = 13.0;
         let w = &e.world as *const _; e.game.action(unsafe { &*w }, 5);

@@ -66,6 +66,8 @@ pub struct Renderer {
     // shared
     ubo: wgpu::Buffer, bubo: wgpu::Buffer, pubo: wgpu::Buffer,
     bg0: wgpu::BindGroup, bg0_shadow: wgpu::BindGroup, bg_bubble: wgpu::BindGroup,
+    /// one uniform buffer and bind group per pal slot (the other creatures on the island)
+    pal_bufs: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     bgl_post: wgpu::BindGroupLayout, s_lin: wgpu::Sampler,
     shadow: wgpu::TextureView,
     // pipelines
@@ -151,6 +153,11 @@ impl Renderer {
         let bg0_shadow = mk_bg0(&dummy);
         let bgl_b = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("bubble"), entries: &[ent(0, vf, ubuf)] });
         let bg_bubble = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &bgl_b, entries: &[wgpu::BindGroupEntry { binding: 0, resource: bubo.as_entire_binding() }] });
+        let pal_bufs: Vec<(wgpu::Buffer, wgpu::BindGroup)> = (0..crate::pals::MAX_PALS).map(|_| {
+            let buf = ub(std::mem::size_of::<BU>() as u64);
+            let bg = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &bgl_b, entries: &[wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() }] });
+            (buf, bg)
+        }).collect();
         let bgl_post = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("post"), entries: &[
             ent(0, SS::FRAGMENT, ubuf), ent(1, SS::FRAGMENT, ff), ent(2, SS::FRAGMENT, ff), ent(3, SS::FRAGMENT, filt),
         ] });
@@ -292,7 +299,7 @@ impl Renderer {
         let targets = make_targets(d, &bgl_post, &pubo, &s_lin, tr.msaa, out_w, out_h, scale);
         Renderer {
             tier: tr, quality, out_w, out_h, scale, targets,
-            ubo, bubo, pubo, bg0, bg0_shadow, bg_bubble, bgl_post, s_lin, shadow,
+            ubo, bubo, pubo, bg0, bg0_shadow, bg_bubble, pal_bufs, bgl_post, s_lin, shadow,
             p_terrain, p_terrain_sh, p_props, p_props_sh, p_grass, p_bubble, p_sky, p_water, p_part, p_post, p_bright, p_blur,
             terr_n: ti.len() as u32, terr_ib, vb, ib, meshes, insts, inst_buf, inst_cap, scratch: Vec::with_capacity(inst_cap),
             water_n: wi.len() as u32, water_vb, water_ib, part_buf, part_cap, parts: Vec::with_capacity(part_cap),
@@ -351,13 +358,21 @@ impl Renderer {
         svp[13] += ((o[1] * half).round() - o[1] * half) / half;
 
         // ---- spheres for soft shadows and grass pushing: Bubble, its feet, the ball, the berry
-        let (bc, bq) = game.body_frame();
+        let (bc, _) = game.body_frame();
         let mut sph = [[0.0f32; 4]; 8];
         sph[0] = v4(bc, 0.34 * game.size);
         let air = sstep(0.0, 0.08, game.hop_y.max(game.lift));
         for k in 0..4 { let f = foot_world(game, k); sph[1 + k] = v4(f, 0.058 * game.size * (1.0 - air)); }
         if let Some((p, _, _, _)) = game.ball { sph[5] = v4(p, 0.17); }
         if let Some((p, _, _)) = game.berry { sph[6] = v4(add(p, [0.0, 0.1, 0.0]), 0.1); }
+        // the other creatures cast soft shadows from whichever slots are free
+        let free_slots: Vec<usize> = [7usize, 6, 5].into_iter().filter(|&k| sph[k][3] == 0.0).collect();
+        let mut free = free_slots.into_iter();
+        for p in game.pals.iter().flatten() {
+            let Some(k) = free.next() else { break };
+            let r = p.radii();
+            sph[k] = v4(p.body_center(), r[0].max(r[1]) * 0.95);
+        }
         let mut rip = [[0.0f32; 4]; 4];
         for (k, rr) in game.ripples.iter().rev().take(4).enumerate() { rip[k] = [rr.0, rr.1, t - rr.2, rr.3]; }
         // grass centre: a little ahead of Bubble toward where the camera looks
@@ -372,7 +387,10 @@ impl Renderer {
             sph, rip, misc: [self.pond[0], self.quality as f32, tr.gsp[0], tr.gsp[1]], moon: v4(lt.moon, lt.moon_light),
         };
         self.queue.write_buffer(&self.ubo, 0, bytemuck::bytes_of(&gu));
-        self.queue.write_buffer(&self.bubo, 0, bytemuck::bytes_of(&self.bubble_uniform(game, bc, bq, needs_glow)));
+        self.queue.write_buffer(&self.bubo, 0, bytemuck::bytes_of(&self.bubble_uniform(&game.pose(self.hues, needs_glow))));
+        for (k, p) in game.pals.iter().enumerate() {
+            if let Some(p) = p { self.queue.write_buffer(&self.pal_bufs[k].0, 0, bytemuck::bytes_of(&self.bubble_uniform(&p.pose(t)))); }
+        }
         self.queue.write_buffer(&self.pubo, 0, bytemuck::bytes_of(&PU { a: [lt.exposure, 0.12, 1.0, 0.55], inv: [1.0 / rw, 1.0 / rh, 1.0 / self.targets.bw as f32, 1.0 / self.targets.bh as f32] }));
 
         // ---- visible instances: main view first, then the shadow caster set
@@ -490,6 +508,7 @@ impl Renderer {
             r.set_pipeline(&self.p_grass[1]); r.draw(0..3, 0..tr.gn[1] * tr.gn[1]);
             // Bubble
             r.set_pipeline(&self.p_bubble); r.set_bind_group(1, &self.bg_bubble, &[]); r.draw(0..36, 0..1);
+            for (k, p) in game.pals.iter().enumerate() { if p.is_some() { r.set_bind_group(1, &self.pal_bufs[k].1, &[]); r.draw(0..36, 0..1); } }
             // sky behind everything
             r.set_pipeline(&self.p_sky); r.draw(0..3, 0..1);
             // water, then particles
@@ -508,31 +527,32 @@ impl Renderer {
         self.queue.submit([e.finish()]);
     }
 
-    fn bubble_uniform(&self, game: &Game, c: V3, q: Q, glow: f32) -> BU {
+    fn bubble_uniform(&self, g: &Pose) -> BU {
+        let (c, q) = (g.c, g.q);
         let qi = [-q[0], -q[1], -q[2], q[3]];
-        let sq = game.sq;
-        let base = game.radii();
-        let gs = game.size;
+        let sq = g.sq;
+        let gs = g.size;
+        let base = if g.egg { [0.13 * gs, 0.17 * gs, 0.13 * gs] } else { radii(gs, g.plump) };
         let sxz = 1.0 / sq.max(0.3).sqrt();
         let shape = [base[0] * sxz, base[1] * sq, base[2] * sxz];
-        let sleep = game.sleep_k;
+        let sleep = g.sleep_k;
         let mut feet = [[0.0f32; 4]; 4];
         let mut hips = [[0.0f32; 4]; 4];
         let fr = 0.058 * gs;
         let mut lo = [-shape[0], -shape[1], -shape[2]];
         let mut hi = [shape[0], shape[1], shape[2]];
         for k in 0..4 {
-            let h = game.hip(k);
+            let h = hip(k, gs, g.plump);
             let hip = [h[0] * sxz, -shape[1] * 0.6, h[2] * sxz];
             hips[k] = v4(hip, 0.09 * gs);
-            let fw = foot_world(game, k);
+            if g.egg { feet[k] = v4([0.0; 3], 0.001); hips[k] = v4([0.0; 3], 0.001); continue; }
+            let fw = add(g.feet[k], [0.0, 0.042 * gs, 0.0]);
             let mut fl = q_rot(qi, sub(fw, c));
             // asleep, the feet tuck in under the body; in the air they come up with it instead of stretching to the ground
             let tuck = [h[0] * 1.1, -shape[1] * 0.85, h[2] * 1.05];
             fl = lerp3(fl, tuck, sleep);
-            let air = sstep(0.0, 0.08, game.hop_y.max(game.lift));
             let dangle = [h[0] * 1.35, -shape[1] * 0.98, h[2] * 1.3];
-            fl = lerp3(fl, dangle, air);
+            fl = lerp3(fl, dangle, g.air);
             // stubby nubs never stretch: however fast he runs, a foot stays a short step from under its hip
             let rest = [h[0] * 1.15, -shape[1] * 0.97, h[2] * 1.15];
             let mut d = sub(fl, rest);
@@ -544,29 +564,29 @@ impl Renderer {
             feet[k] = v4(fl, fr);
             for a in 0..3 { lo[a] = lo[a].min(fl[a] - fr * 1.3); hi[a] = hi[a].max(fl[a] + fr * 1.3); }
         }
-        let nub_off = q_rot(qi, game.nub);
+        let nub_off = q_rot(qi, g.nub);
         let nub = [nub_off[0], 0.0, nub_off[2]];
         // room for the smooth blends to bulge, the jiggle, and the top's lag
         let pad = 0.07 + nub[0].abs().max(nub[2].abs());
         let mut lo = [lo[0] - pad, lo[1] - pad, lo[2] - pad]; let mut hi = [hi[0] + pad, hi[1] + pad, hi[2] + pad];
         // room on top for a hat
-        if game.accessory != 0 { hi[1] += 0.26 * gs; }
+        if g.accessory != 0 { hi[1] += 0.26 * gs; }
         // room for ears, a tuft, an antenna and a tail
-        hi[1] += 0.2 * gs * game.form[1].max(game.form[2]).max(game.form[0] * 0.5);
-        lo[2] -= 0.1 * gs * game.form[3];
-        for a in [0usize, 2] { lo[a] -= 0.06 * gs * game.form[0]; hi[a] += 0.06 * gs * game.form[0]; }
-        let wd = q_rot(qi, game.wob_dir);
-        let c1 = hue_rgb(self.hues[0], 0.5, 0.95);
-        let c2 = hue_rgb(self.hues[1], 0.62, 0.78);
-        let c3 = hue_rgb(self.hues[2], 0.55, 0.9);
+        hi[1] += 0.2 * gs * g.form[1].max(g.form[2]).max(g.form[0] * 0.5);
+        lo[2] -= 0.1 * gs * g.form[3];
+        for a in [0usize, 2] { lo[a] -= 0.06 * gs * g.form[0]; hi[a] += 0.06 * gs * g.form[0]; }
+        let wd = q_rot(qi, g.wob_dir);
+        let c1 = hue_rgb(g.hues[0], 0.5, 0.95);
+        let c2 = hue_rgb(g.hues[1], 0.62, 0.78);
+        let c3 = hue_rgb(g.hues[2], 0.55, 0.9);
         BU {
-            q: q, c: v4(c, game.t), bmin: v4(lo, game.wob), bmax: v4(hi, game.wob_ph),
+            q, c: v4(c, g.t), bmin: v4(lo, g.wob), bmax: v4(hi, g.wob_ph),
             feet, hips, nub: v4(nub, 0.0), shape: [shape[0], shape[1], shape[2], 0.15],
-            col1: v4(c1, 0.12 + 0.45 * glow), col2: v4(c2, 0.0), col3: v4(c3, 0.0),
-            face: [game.blink, game.happy_eyes, sleep, game.mouth_open], face2: [game.smile, game.blush, game.look[0], game.look[1]],
-            wob: v4(wd, game.surprise),
-            face3: [game.surprise, game.sad, game.eager, game.sour], face4: [game.chew, game.accessory as f32, gs, game.plump],
-            form: game.form, form2: [game.pattern[0], game.pattern[1], 0.0, 0.0],
+            col1: v4(c1, 0.12 + 0.45 * g.glow), col2: v4(c2, 0.0), col3: v4(c3, 0.0),
+            face: [g.blink, g.happy_eyes, sleep, g.mouth_open], face2: [g.smile, g.blush, g.look[0], g.look[1]],
+            wob: v4(wd, g.surprise),
+            face3: [g.surprise, g.sad, g.eager, g.sour], face4: [g.chew, g.accessory as f32, gs, g.plump],
+            form: g.form, form2: [g.pattern[0], g.pattern[1], if g.egg { 1.0 } else { 0.0 }, 0.0],
         }
     }
 }

@@ -66,6 +66,11 @@ void sym_engine_action(SymEngine *engine, int32_t action);
 #define SYM_EVENT_GAME_OVER 1024u // a mini-game ran its course; read the final score with sym_engine_play_state
 #define SYM_EVENT_GOLD     2048u // Berry Rush: the berry caught was golden
 #define SYM_EVENT_MISSED   4096u // Berry Rush: a good berry spoiled on the ground
+#define SYM_EVENT_PAL_PETTED  8192u   // a pal was tapped (sym_engine_take_pal_slot says which)
+#define SYM_EVENT_CUDDLED     16384u  // a cuddle with a pal finished (time for an egg)
+#define SYM_EVENT_HATCHED     32768u  // an egg became a baby
+#define SYM_EVENT_PAL_ARRIVED 65536u  // a visitor reached Bubble
+#define SYM_EVENT_PAL_LEFT    131072u // a visitor walked off; its slot is empty again
 uint32_t sym_engine_take_events(SymEngine *engine);
 // 1 while Bubble sleeps.
 int32_t sym_engine_is_sleeping(SymEngine *engine);
@@ -79,6 +84,20 @@ void sym_engine_set_accessory(SymEngine *engine, int32_t accessory);
 // plump, ears, tuft, antenna, tail: 0..1. pattern: 0 none, 1 spots, 2 stripes, 3 clouds, 4 hearts; pattern_amount 0..1.
 void sym_engine_set_growth(SymEngine *engine, float size, float plump, float ears, float tuft, float antenna, float tail,
                            int32_t pattern, float pattern_amount);
+
+// other blobs on the island, in slots 0..3. kind: 0 empty, 1 partner, 2 baby, 3 visitor (walks in from a few steps
+// away), 4 egg (sits beside the nest), 5 family (a grown child). Hues in degrees; the rest as sym_engine_set_growth.
+// Calling again with the same kind only updates looks; turning an egg into a baby hatches it.
+void sym_engine_set_pal(SymEngine *engine, int32_t slot, int32_t kind, float h1, float h2, float h3, float size, float plump,
+                        float ears, float tuft, float antenna, float tail, int32_t pattern, float pattern_amount);
+// how close an egg is to hatching, 0..1 (it rocks more as it nears 1).
+void sym_engine_set_pal_hatch(SymEngine *engine, int32_t slot, float progress);
+// action: 1 cuddle with Bubble (ends with SYM_EVENT_CUDDLED), 2 leave (a visitor walks off), 3 say hello.
+void sym_engine_pal_action(SymEngine *engine, int32_t slot, int32_t action);
+// the slot behind the last pal event, then -1.
+int32_t sym_engine_take_pal_slot(SymEngine *engine);
+// the kind in a slot now (0 when empty).
+int32_t sym_engine_pal_kind(SymEngine *engine, int32_t slot);
 
 // the mini-game being played. game: 0 none, 1 Berry Rush, 2 Hide and Seek. After SYM_EVENT_GAME_OVER, game is 0 and
 // score, best_combo and caught still hold the finished game's results until the next game starts.

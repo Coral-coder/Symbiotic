@@ -64,12 +64,23 @@ struct HomeView: View {
                     if let creature = activeCreature {
                         GrowthSheet(model: model, creature: creature)
                     }
+                case .family:
+                    if let creature = activeCreature {
+                        FamilySheet(model: model, active: creature) { member in
+                            activeCreatureIDString = member.id.uuidString
+                            sheet = nil
+                        }
+                    }
                 }
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
         .onAppear {
+            // with more than one blob in the save, keep caring for the same one when someone new arrives
+            if UUID(uuidString: activeCreatureIDString) == nil, let creature = activeCreature {
+                activeCreatureIDString = creature.id.uuidString
+            }
             model.bind(creature: activeCreature, context: modelContext)
             if activeCreature != nil {
                 NotificationService.shared.requestPermissions()
@@ -254,6 +265,9 @@ private struct CareHUD: View {
                     }
                     RoundIconButton(symbol: "leaf.fill", label: "Growth") {
                         open(.growth)
+                    }
+                    RoundIconButton(symbol: "heart.circle.fill", label: "Family", count: model.familyBadge) {
+                        open(.family)
                     }
                 }
             }

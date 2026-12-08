@@ -16,6 +16,11 @@ pub const EV_FOUND: u32 = 512;
 pub const EV_GAME_OVER: u32 = 1024;
 pub const EV_GOLD: u32 = 2048;
 pub const EV_MISSED: u32 = 4096;
+pub const EV_PAL_PETTED: u32 = 8192;
+pub const EV_CUDDLED: u32 = 16384;
+pub const EV_HATCHED: u32 = 32768;
+pub const EV_PAL_ARRIVED: u32 = 65536;
+pub const EV_PAL_LEFT: u32 = 131072;
 
 /// the mini-game being played
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -41,6 +46,22 @@ pub const STAND: f32 = 0.317;
 /// how far a drawn foot may sit below / above its rest spot under the body; nubs never stretch further
 pub const FOOT_DOWN: f32 = -0.075;
 pub const FOOT_UP: f32 = 0.12;
+
+/// a blob's body radii at rest, grown and rounded
+pub fn radii(size: f32, plump: f32) -> V3 { [0.36 * size * (1.0 + 0.14 * plump), 0.31 * size * (1.0 - 0.04 * plump), 0.34 * size * (1.0 + 0.14 * plump)] }
+/// a blob's hip, grown with the body
+pub fn hip(k: usize, size: f32, plump: f32) -> V3 { let w = 1.0 + 0.1 * plump; [HIPS[k][0] * size * w, HIPS[k][1] * size, HIPS[k][2] * size * w] }
+/// how high a blob's centre stands over its feet
+pub fn stand(size: f32, plump: f32) -> f32 { STAND * size * (1.0 - 0.04 * plump) }
+
+/// one blob, ready to draw: the main blob or a pal
+pub struct Pose {
+    pub c: V3, pub q: Q, pub t: f32, pub sq: f32, pub sleep_k: f32, pub feet: [V3; 4], pub air: f32,
+    pub nub: V3, pub wob: f32, pub wob_ph: f32, pub wob_dir: V3,
+    pub blink: f32, pub happy_eyes: f32, pub mouth_open: f32, pub smile: f32, pub blush: f32, pub look: [f32; 2],
+    pub surprise: f32, pub sad: f32, pub eager: f32, pub sour: f32, pub chew: f32, pub accessory: u32,
+    pub size: f32, pub plump: f32, pub form: [f32; 4], pub pattern: [f32; 2], pub egg: bool, pub hues: [f32; 3], pub glow: f32,
+}
 
 #[derive(Clone, Copy, Default)]
 pub struct Foot { pub pos: V3, pub from: V3, pub to: V3, pub t: f32, pub swing: bool, pub dur: f32 }
@@ -68,7 +89,7 @@ struct Touch { id: i64, x: f32, y: f32, t: f32, moved: f32, on_bubble: bool }
 
 pub struct Game {
     pub t: f32,
-    rng: CRng,
+    pub rng: CRng,
     // Bubble
     pub pos: V3, pub yaw: f32, pub vel: V3, pub speed: f32,
     pub feet: [Foot; 4],
@@ -93,6 +114,8 @@ pub struct Game {
     spawn_t: f32, pub rush: Vec<RushBerry>, pub arena: V3,
     pub seek_round: u32, pub seek_phase: u32, pub seek_t: f32, seek_misses: u32, hide: Option<V3>, next_hint: f32,
     pub accessory: u32,
+    /// the other creatures on the island (pals.rs), and which one the last pal event was about
+    pub pals: [Option<crate::pals::Pal>; crate::pals::MAX_PALS], pub pal_touched: i32,
     /// how grown he is (1 = the size of earlier builds) and how round berries have made him
     pub size: f32, pub plump: f32,
     /// how he looks: ears, tuft, antenna, tail (0..1 each), his pattern (0 none, 1 spots, 2 stripes, 3 clouds, 4 hearts) and how strong it is
@@ -132,7 +155,7 @@ impl Game {
             play: Play::None, play_t: 0.0, score: 0, combo: 0, best_combo: 0, caught: 0, last_gain: 0,
             spawn_t: 0.0, rush: vec![], arena: pos,
             seek_round: 0, seek_phase: 0, seek_t: 0.0, seek_misses: 0, hide: None, next_hint: 0.0,
-            accessory: 0, size: 1.0, plump: 0.0, form: [0.0; 4], pattern: [0.0; 2],
+            accessory: 0, pals: Default::default(), pal_touched: -1, size: 1.0, plump: 0.0, form: [0.0; 4], pattern: [0.0; 2],
             berry: None, ball: None, kicks: 0, particles: vec![], critters: vec![], ripples: vec![], tap_mark: None,
             hunger: 0.8, energy: 0.8, happiness: 0.8, hour: 13.0, events: 0,
             cam_yaw: yaw + PI + 0.5, cam_pitch: 0.38, cam_dist: 7.0, focus: add(pos, [0.0, 0.5, 0.0]), cam_idle: 0.0,
@@ -164,10 +187,32 @@ impl Game {
     pub fn fwd(&self) -> V3 { [self.yaw.sin(), 0.0, self.yaw.cos()] }
     pub fn right(&self) -> V3 { [self.yaw.cos(), 0.0, -self.yaw.sin()] }
     /// the body's radii at rest, grown and rounded
-    pub fn radii(&self) -> V3 { let s = self.size; let p = self.plump; [0.36 * s * (1.0 + 0.14 * p), 0.31 * s * (1.0 - 0.04 * p), 0.34 * s * (1.0 + 0.14 * p)] }
+    pub fn radii(&self) -> V3 { radii(self.size, self.plump) }
     /// a hip, grown with the body
-    pub fn hip(&self, k: usize) -> V3 { let s = self.size; let w = 1.0 + 0.1 * self.plump; [HIPS[k][0] * s * w, HIPS[k][1] * s, HIPS[k][2] * s * w] }
-    pub fn stand(&self) -> f32 { STAND * self.size * (1.0 - 0.04 * self.plump) }
+    pub fn hip(&self, k: usize) -> V3 { hip(k, self.size, self.plump) }
+    pub fn stand(&self) -> f32 { stand(self.size, self.plump) }
+    /// everything the renderer needs to draw him
+    pub fn pose(&self, hues: [f32; 3], glow: f32) -> Pose {
+        let air = sstep(0.0, 0.08, self.hop_y.max(self.lift));
+        Pose {
+            c: self.body_center(), q: self.body_q(), t: self.t, sq: self.sq, sleep_k: self.sleep_k,
+            feet: [self.feet[0].pos, self.feet[1].pos, self.feet[2].pos, self.feet[3].pos], air,
+            nub: self.nub, wob: self.wob, wob_ph: self.wob_ph, wob_dir: self.wob_dir,
+            blink: self.blink, happy_eyes: self.happy_eyes, mouth_open: self.mouth_open, smile: self.smile, blush: self.blush, look: self.look,
+            surprise: self.surprise, sad: self.sad, eager: self.eager, sour: self.sour, chew: self.chew, accessory: self.accessory,
+            size: self.size, plump: self.plump, form: self.form, pattern: self.pattern, egg: false, hues, glow,
+        }
+    }
+    // small doors for the pals (pals.rs)
+    pub fn spawn_pub(&mut self, kind: u32, p: V3, v: V3, life: f32, size: f32, col: V3) { self.spawn(kind, p, v, life, size, col); }
+    pub fn wake_pub(&mut self) { if self.mode == Mode::Sleep || self.mode == Mode::ToBed { self.wake(); } }
+    pub fn greet_pub(&mut self) {
+        if self.mode == Mode::Sleep || self.play != Play::None { return; }
+        self.hop(3.4); self.pet_t = self.pet_t.max(0.8);
+    }
+    pub fn celebrate_pub(&mut self) { if self.mode != Mode::Sleep { self.celebrate_t = 2.6; } }
+    pub fn look_at_pub(&mut self, p: V3) { if self.mode != Mode::Sleep { self.look_target = p; } }
+    pub fn kick_ball_pub(&mut self, v: V3) { if let Some(b) = self.ball.as_mut() { b.1 = v; } }
     pub fn body_center(&self) -> V3 { add(self.pos, [0.0, self.body_h + self.hop_y, 0.0]) }
     /// where a foot wants to stand: under its hip, splayed a little, led by the velocity
     fn ideal_foot(&self, w: &World, k: usize, lead: f32) -> V3 {
@@ -240,6 +285,7 @@ impl Game {
             }
             return;
         }
+        if !on_bubble && self.tap_pal(x, y) { return; }
         if on_bubble {
             self.events |= EV_POKED;
             self.surprise = 1.0; self.wob = 0.9; self.wob_dir = norm(sub(self.body_center(), self.cam.eye));
@@ -539,6 +585,7 @@ impl Game {
         self.walk(w, dt);
         self.springs(w, dt);
         self.face(dt);
+        self.step_pals(w, dt);
         self.things(w, dt);
         self.ambient(w, dt);
         self.update_cam(w, dt);

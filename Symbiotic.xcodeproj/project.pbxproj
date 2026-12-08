@@ -299,6 +299,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Symbiotic;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Symbiotic uses Bluetooth to find friends' blobs on phones close by, so they can visit and play. Only your blob's name and looks are shared, and only while Find nearby friends is on.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -357,6 +358,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Symbiotic;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Symbiotic uses Bluetooth to find friends' blobs on phones close by, so they can visit and play. Only your blob's name and looks are shared, and only while Find nearby friends is on.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

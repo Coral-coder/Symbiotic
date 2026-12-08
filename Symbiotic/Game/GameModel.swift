@@ -53,6 +53,18 @@ final class GameModel {
     var progress = PlayerProgress()
     /// How the active creature is growing up.
     var growth = Growth()
+    /// Partners, babies, eggs and the nearby-friends setting.
+    var family = Family.load()
+    /// Nearby phones over Bluetooth (only while Find nearby friends is on).
+    @ObservationIgnored let nearby = Nearby()
+    /// What each of the engine's pal slots shows: "c:<creature id>", "e:<egg id>" or "v:<phone token>".
+    @ObservationIgnored private var slots: [String?] = [nil, nil, nil, nil]
+    /// The nearby friend visiting now (pal slot 3).
+    @ObservationIgnored private var visitorToken: String?
+    /// The friend we asked for an egg, waiting on their answer.
+    @ObservationIgnored private var askedToken: String?
+    /// True while a cuddle we started with the partner plays out.
+    @ObservationIgnored private var cuddling = false
 
     @ObservationIgnored private(set) var creature: Creature?
     @ObservationIgnored private var context: ModelContext?
@@ -133,7 +145,10 @@ final class GameModel {
             pushNeeds(engine)
             pushHat(engine)
             pushGrowth(engine)
+            if changed { slots = [nil, nil, nil, nil] }
+            pushPals(engine)
         }
+        if changed { startNearbyIfOn() }
     }
 
     /// Live color preview while picking a palette on the adoption screen.
@@ -151,6 +166,8 @@ final class GameModel {
         pushClock(engine)
         pushHat(engine)
         pushGrowth(engine)
+        slots = [nil, nil, nil, nil]
+        pushPals(engine)
         let now = CACurrentMediaTime()
         lastSecondTick = now
         lastClockPush = now
@@ -281,6 +298,12 @@ final class GameModel {
             isSleeping = false
         }
 
+        let palEvents = UInt32(SYM_EVENT_PAL_PETTED) | UInt32(SYM_EVENT_CUDDLED) | UInt32(SYM_EVENT_HATCHED)
+            | UInt32(SYM_EVENT_PAL_ARRIVED) | UInt32(SYM_EVENT_PAL_LEFT)
+        if events & palEvents != 0 {
+            palEvent(events, slot: Int(sym_engine_take_pal_slot(engine)), engine: engine)
+        }
+
         guard let creature else { return }
         var needsChanged = false
 
@@ -346,6 +369,7 @@ final class GameModel {
 
         decayLive(creature)
         pushNeeds(engine)
+        tickEggs(engine)
 
         if dirty, now - lastSave >= 10 {
             save()
@@ -645,6 +669,7 @@ final class GameModel {
         sym_engine_set_growth(engine, Float(g.size), Float(g.shown(.plump)), Float(g.shown(.ears)), Float(g.shown(.tuft)),
                               Float(g.shown(.antenna)), Float(g.shown(.tail)), creature.pattern.engineID,
                               Float(0.25 + 0.75 * g.maturity))
+        if nearby.isRunning { nearby.update(profile: nearbyProfile()) }
     }
 
     private func pushHat(_ engine: OpaquePointer) {
@@ -662,6 +687,451 @@ final class GameModel {
         }
     }
 
+    // MARK: - Family: partner, eggs, babies and nearby friends
+
+    private enum PalKind {
+        static let none: Int32 = 0
+        static let partner: Int32 = 1
+        static let baby: Int32 = 2
+        static let visitor: Int32 = 3
+        static let egg: Int32 = 4
+        static let family: Int32 = 5
+    }
+
+    /// How one pal looks in the engine.
+    private struct PalLook {
+        var kind: Int32
+        var hues: (Float, Float, Float)
+        var size: Float = 1
+        var plump: Float = 0
+        var form: (Float, Float, Float, Float) = (0, 0, 0, 0)
+        var pattern: Int32 = 0
+        var amount: Float = 1
+    }
+
+    /// Everyone in the save, oldest first.
+    func household() -> [Creature] {
+        guard let context else { return creature.map { [$0] } ?? [] }
+        let all = (try? context.fetch(FetchDescriptor<Creature>(sortBy: [SortDescriptor(\.birthday)]))) ?? []
+        return all.isEmpty ? (creature.map { [$0] } ?? []) : all
+    }
+
+    func partner() -> Creature? {
+        guard let creature, let id = family.partner(of: creature.id) else { return nil }
+        return household().first { $0.id == id }
+    }
+
+    private func growth(of member: Creature) -> Growth {
+        if member.id == creature?.id { return growth }
+        return Growth.load(for: member, progress: PlayerProgress.load(for: member.id))
+    }
+
+    /// "Partner, teen" or "Baby of Bubble and Coral, baby".
+    func describe(_ member: Creature) -> String {
+        let stage = growth(of: member).stage.title
+        if let creature, family.partner(of: creature.id) == member.id {
+            return "Partner, \(stage.lowercased())"
+        }
+        if let parents = family.parents[member.id.uuidString], !parents.isEmpty {
+            return "Baby of \(parents.joined(separator: " and ")), \(stage.lowercased())"
+        }
+        return stage
+    }
+
+    /// The app shows the newest creature when none is picked, so pin the current one before adding anyone.
+    private func pinActive() {
+        guard let creature else { return }
+        let key = "activeCreatureID"
+        if UUID(uuidString: UserDefaults.standard.string(forKey: key) ?? "") == nil {
+            UserDefaults.standard.set(creature.id.uuidString, forKey: key)
+        }
+    }
+
+    private func saveFamily() {
+        family.save()
+    }
+
+    func adoptPartner() {
+        guard let creature, let context, partner() == nil else { return }
+        pinActive()
+        let used = Set(household().map(\.name))
+        var name = PartnerLook.name
+        var n = 2
+        while used.contains(name) { name = "\(PartnerLook.name) \(n)"; n += 1 }
+        let mate = Creature(name: name, hue: PartnerLook.hue, hue2: PartnerLook.hue2, hue3: PartnerLook.hue3,
+                            pattern: PartnerLook.pattern, shape: .blob)
+        mate.worldSeed = Int(worldSeed(for: creature))
+        context.insert(mate)
+        // a partner arrives as grown as he is, and at least a teen
+        var g = Growth()
+        g.head = max(Growth.Stage.teen.start, min(growth.points, Growth.Stage.adult.start + 200))
+        g.patternGrown = true
+        g.save(for: mate.id)
+        family.pair(creature.id, mate.id)
+        saveFamily()
+        save()
+        if let engine = view?.engine { pushPals(engine) }
+        show(Banner(title: "\(mate.name) moved in!", subtitle: "\(creature.name) has a partner now", symbol: "heart.fill"))
+        noticeHaptic.notificationOccurred(.success)
+        send(Int32(SYM_ACTION_CELEBRATE))
+    }
+
+    func rename(_ member: Creature, to name: String) {
+        let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
+        guard !clean.isEmpty else { return }
+        member.name = clean
+        dirty = true
+        save()
+        if nearby.isRunning { nearby.update(profile: nearbyProfile()) }
+    }
+
+    /// Why a cuddle can't make an egg right now, or nil when it can.
+    func cuddleBlocker(needsPartner: Bool = true) -> String? {
+        guard let creature else { return "Adopt a blob first." }
+        let mate = partner()
+        if needsPartner, mate == nil { return "Welcome a partner first." }
+        if growth.stage.rawValue < Growth.Stage.teen.rawValue {
+            return "\(creature.name) needs to grow into a teen first. See Growth."
+        }
+        if needsPartner, let mate, growth(of: mate).stage.rawValue < Growth.Stage.teen.rawValue {
+            return "\(mate.name) needs to grow into a teen first."
+        }
+        if !family.eggs.isEmpty { return "Wait for the egg to hatch first." }
+        if isSleeping { return "\(creature.name) is asleep." }
+        if creature.happiness < 0.5 { return "\(creature.name) needs to be happier first. Play with him or pet him." }
+        if let next = family.nextEgg(for: creature.id) {
+            return "They can make another egg \(next.formatted(.relative(presentation: .named)))."
+        }
+        return nil
+    }
+
+    func cuddle() {
+        guard cuddleBlocker() == nil, let mate = partner(), let engine = view?.engine else { return }
+        if let slot = slots.firstIndex(of: "c:" + mate.id.uuidString) {
+            cuddling = true
+            sym_engine_pal_action(engine, Int32(slot), 1)
+        } else {
+            layEgg(with: Genes(mate), partnerName: mate.name)
+        }
+    }
+
+    private func layEgg(with other: Genes, partnerName: String) {
+        guard let creature else { return }
+        let egg = Egg(genes: Genes.mix(Genes(creature), other), parents: [creature.name, partnerName])
+        family.eggs.append(egg)
+        family.lastEgg[creature.id.uuidString] = .now
+        saveFamily()
+        if let engine = view?.engine { pushPals(engine) }
+        show(Banner(title: "An egg!", subtitle: "It hatches beside the nest in about 30 minutes", symbol: "oval.portrait.fill"))
+        noticeHaptic.notificationOccurred(.success)
+    }
+
+    /// Rocks the egg as it gets close, and hatches it when it's time.
+    private func tickEggs(_ engine: OpaquePointer) {
+        guard let egg = family.eggs.first, let slot = slots.firstIndex(of: "e:" + egg.id.uuidString) else { return }
+        sym_engine_set_pal_hatch(engine, Int32(slot), Float(egg.progress))
+        if egg.progress >= 1 { hatch(egg, slot: slot, engine: engine) }
+    }
+
+    private func hatch(_ egg: Egg, slot: Int, engine: OpaquePointer) {
+        guard let creature, let context else { return }
+        pinActive()
+        let genes = egg.genes
+        let baby = Creature(name: Family.babyName(avoiding: Set(household().map(\.name))), hue: genes.hue,
+                            hue2: genes.hue2, hue3: genes.hue3, pattern: genes.patternType, shape: genes.shapeType)
+        baby.strength = genes.strength
+        baby.speed = genes.speed
+        baby.vitality = genes.vitality
+        baby.worldSeed = Int(worldSeed(for: creature))
+        context.insert(baby)
+        family.eggs.removeAll { $0.id == egg.id }
+        family.parents[baby.id.uuidString] = egg.parents
+        saveFamily()
+        save()
+        // turning the egg slot into a baby makes the engine crack it open
+        slots[slot] = "c:" + baby.id.uuidString
+        apply(look(for: baby), slot: slot, engine: engine)
+        pushPals(engine)
+        show(Banner(title: "\(baby.name) hatched!", subtitle: "Care for \(baby.name) any time in Family", symbol: "sparkles"))
+        noticeHaptic.notificationOccurred(.success)
+    }
+
+    private func look(for member: Creature) -> PalLook {
+        let g = growth(of: member)
+        let kind: Int32
+        if let creature, family.partner(of: creature.id) == member.id {
+            kind = PalKind.partner
+        } else if g.stage == .baby {
+            kind = PalKind.baby
+        } else {
+            kind = PalKind.family
+        }
+        return PalLook(kind: kind,
+                       hues: (GameModel.wrapHue(member.hue), GameModel.wrapHue(member.hue2 ?? member.hue + 40),
+                              GameModel.wrapHue(member.hue3 ?? member.hue + 300)),
+                       size: Float(g.size), plump: Float(g.shown(.plump)),
+                       form: (Float(g.shown(.ears)), Float(g.shown(.tuft)), Float(g.shown(.antenna)), Float(g.shown(.tail))),
+                       pattern: member.pattern.engineID, amount: Float(0.25 + 0.75 * g.maturity))
+    }
+
+    private func look(for egg: Egg) -> PalLook {
+        PalLook(kind: PalKind.egg,
+                hues: (GameModel.wrapHue(egg.genes.hue), GameModel.wrapHue(egg.genes.hue2), GameModel.wrapHue(egg.genes.hue3)),
+                pattern: egg.genes.patternType.engineID)
+    }
+
+    private func look(for friend: Nearby.Profile) -> PalLook {
+        PalLook(kind: PalKind.visitor,
+                hues: (Float(friend.hue(0)), Float(friend.hue(1)), Float(friend.hue(2))),
+                size: Float(friend.size), plump: Float(friend.plump),
+                form: (Float(friend.trait(0)), Float(friend.trait(1)), Float(friend.trait(2)), Float(friend.trait(3))),
+                pattern: friend.pattern, amount: Float(friend.amount))
+    }
+
+    private func apply(_ look: PalLook, slot: Int, engine: OpaquePointer) {
+        sym_engine_set_pal(engine, Int32(slot), look.kind, look.hues.0, look.hues.1, look.hues.2, look.size, look.plump,
+                           look.form.0, look.form.1, look.form.2, look.form.3, look.pattern, look.amount)
+    }
+
+    /// Puts the partner, an egg and up to two more of the family beside him (slots 0 to 2), and a visiting
+    /// friend in slot 3. Whoever is already out keeps their slot, so nobody pops from one place to another.
+    private func pushPals(_ engine: OpaquePointer) {
+        guard let creature else {
+            for slot in 0..<4 { sym_engine_set_pal(engine, Int32(slot), 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0) }
+            slots = [nil, nil, nil, nil]
+            return
+        }
+        var wanted: [(id: String, look: PalLook, prefer: Int?)] = []
+        let others = household().filter { $0.id != creature.id }
+        let mateID = family.partner(of: creature.id)
+        if let mate = others.first(where: { $0.id == mateID }) {
+            wanted.append(("c:" + mate.id.uuidString, look(for: mate), 0))
+        }
+        if let egg = family.eggs.first {
+            wanted.append(("e:" + egg.id.uuidString, look(for: egg), 2))
+        }
+        for member in others.filter({ $0.id != mateID }).sorted(by: { $0.birthday > $1.birthday }) {
+            wanted.append(("c:" + member.id.uuidString, look(for: member), nil))
+        }
+        wanted = Array(wanted.prefix(3))
+
+        var next: [String?] = [nil, nil, nil, slots[3]]
+        var waiting: [(id: String, look: PalLook, prefer: Int?)] = []
+        for item in wanted {
+            if let slot = slots[0..<3].firstIndex(of: item.id) { next[slot] = item.id } else { waiting.append(item) }
+        }
+        for item in waiting {
+            let slot: Int?
+            if let p = item.prefer, next[p] == nil, slots[p] == nil || !wanted.contains(where: { $0.id == slots[p] }) {
+                slot = p
+            } else {
+                slot = (0..<3).first { next[$0] == nil }
+            }
+            if let slot { next[slot] = item.id }
+        }
+        for slot in 0..<3 {
+            if let id = next[slot], let item = wanted.first(where: { $0.id == id }) {
+                if slots[slot] != id, slots[slot] != nil {
+                    sym_engine_set_pal(engine, Int32(slot), 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0)
+                }
+                apply(item.look, slot: slot, engine: engine)
+            } else if slots[slot] != nil {
+                sym_engine_set_pal(engine, Int32(slot), 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0)
+            }
+        }
+        // the visitor: shown while they're nearby; once they head off, the engine walks them away and empties the slot
+        if let token = visitorToken, let friend = nearby.friend(token) {
+            if slots[3] != nil, slots[3] != "v:" + token {
+                sym_engine_set_pal(engine, 3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0)
+            }
+            apply(look(for: friend.profile), slot: 3, engine: engine)
+            next[3] = "v:" + token
+        }
+        slots = next
+    }
+
+    private func palEvent(_ events: UInt32, slot: Int, engine: OpaquePointer) {
+        let named = slot >= 0 && slot < 4 ? slots[slot] : nil
+        if GameModel.has(events, UInt32(SYM_EVENT_PAL_PETTED)) {
+            softHaptic?.impactOccurred(intensity: 0.6)
+            if let creature {
+                creature.happiness = clamp(creature.happiness + 0.02)
+                dirty = true
+            }
+        }
+        if GameModel.has(events, UInt32(SYM_EVENT_CUDDLED)), cuddling {
+            cuddling = false
+            if let mate = partner(), cuddleBlocker() == nil {
+                layEgg(with: Genes(mate), partnerName: mate.name)
+            }
+        }
+        if GameModel.has(events, UInt32(SYM_EVENT_PAL_ARRIVED)), let named, named.hasPrefix("v:"),
+           let friend = nearby.friend(String(named.dropFirst(2))), let creature {
+            show(Banner(title: "\(friend.profile.name) came to play", subtitle: "Visiting \(creature.name) from a phone nearby",
+                        symbol: "dot.radiowaves.left.and.right"))
+            lightHaptic?.impactOccurred()
+        }
+        if GameModel.has(events, UInt32(SYM_EVENT_PAL_LEFT)), slot == 3 {
+            slots[3] = nil
+            visitorToken = nil
+        }
+    }
+
+    // MARK: Nearby friends
+
+    func setFindNearby(_ on: Bool) {
+        family.findNearby = on
+        saveFamily()
+        if on {
+            startNearbyIfOn()
+        } else {
+            nearby.stop()
+            visitorLeft()
+        }
+    }
+
+    private func startNearbyIfOn() {
+        guard family.findNearby, creature != nil else {
+            if nearby.isRunning { nearby.stop() }
+            return
+        }
+        nearby.onNote = { [weak self] note, friend in self?.handle(note, from: friend) }
+        nearby.onFriendsChanged = { [weak self] in self?.friendsChanged() }
+        if nearby.isRunning {
+            nearby.update(profile: nearbyProfile())
+        } else {
+            nearby.start(token: family.token, profile: nearbyProfile())
+        }
+    }
+
+    private func nearbyProfile() -> Nearby.Profile {
+        guard let creature else { return Nearby.Profile(t: family.token, n: "", h: [200, 240, 160]) }
+        let g = growth
+        return Nearby.Profile(t: family.token, n: creature.name,
+                              h: [creature.hue, creature.hue2 ?? creature.hue + 40, creature.hue3 ?? creature.hue + 300],
+                              p: Int(creature.pattern.engineID), sh: creature.shape.rawValue, s: g.size,
+                              pl: g.shown(.plump), f: [g.shown(.ears), g.shown(.tuft), g.shown(.antenna), g.shown(.tail)],
+                              a: 0.25 + 0.75 * g.maturity, st: g.stage.rawValue)
+    }
+
+    func visitorSlotHolds(_ token: String) -> Bool { visitorToken == token }
+
+    private func showVisitor(_ token: String) {
+        guard nearby.friend(token) != nil, let engine = view?.engine else { return }
+        visitorToken = token
+        pushPals(engine)
+    }
+
+    /// Sends the visitor home: walking off if the engine is running, at once otherwise.
+    private func visitorLeft() {
+        visitorToken = nil
+        if let engine = view?.engine, slots[3] != nil {
+            sym_engine_set_pal(engine, 3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0)
+        }
+        slots[3] = nil
+    }
+
+    func invite(_ friend: Nearby.Friend) {
+        guard nearby.send(.visit, to: friend.id) else {
+            show(Banner(title: "Couldn't reach \(friend.profile.name)", subtitle: "Move a little closer and try again",
+                        symbol: "dot.radiowaves.left.and.right"))
+            return
+        }
+        showVisitor(friend.id)
+        show(Banner(title: "\(friend.profile.name) is coming over", subtitle: "Watch for them walking up",
+                    symbol: "dot.radiowaves.left.and.right"))
+    }
+
+    func askForEgg(_ friend: Nearby.Friend) {
+        if let reason = cuddleBlocker(needsPartner: false) {
+            show(Banner(title: "Not yet", subtitle: reason, symbol: "oval.portrait"))
+            return
+        }
+        guard nearby.send(.eggAsk, to: friend.id) else {
+            show(Banner(title: "Couldn't reach \(friend.profile.name)", subtitle: "Move a little closer and try again",
+                        symbol: "dot.radiowaves.left.and.right"))
+            return
+        }
+        askedToken = friend.id
+        show(Banner(title: "Asked \(friend.profile.name)", subtitle: "Their phone asks them to say yes",
+                    symbol: "oval.portrait"))
+    }
+
+    func answerEggAsk(_ yes: Bool) {
+        guard let ask = nearby.eggAsk else { return }
+        nearby.eggAsk = nil
+        guard yes else {
+            nearby.send(.no, to: ask.token)
+            return
+        }
+        if let reason = cuddleBlocker(needsPartner: false) {
+            nearby.send(.no, to: ask.token)
+            show(Banner(title: "Not yet", subtitle: reason, symbol: "oval.portrait"))
+            return
+        }
+        guard let friend = nearby.friend(ask.token), nearby.send(.eggYes, to: ask.token) else {
+            show(Banner(title: "Couldn't reach \(ask.name)", subtitle: "They may have moved away",
+                        symbol: "dot.radiowaves.left.and.right"))
+            return
+        }
+        friendEgg(friend)
+    }
+
+    /// Both phones lay an egg that mixes their own blob with the friend's.
+    private func friendEgg(_ friend: Nearby.Friend) {
+        if visitorToken != friend.id { showVisitor(friend.id) }
+        if let engine = view?.engine, slots[3] == "v:" + friend.id {
+            sym_engine_pal_action(engine, 3, 1)
+        }
+        layEgg(with: friend.profile.genes, partnerName: friend.profile.name)
+    }
+
+    private func handle(_ note: Nearby.Note, from friend: Nearby.Friend?) {
+        switch note.k {
+        case .visit:
+            guard let friend, visitorToken != friend.id, let creature else { return }
+            showVisitor(friend.id)
+            show(Banner(title: "\(friend.profile.name) is coming to visit", subtitle: "From a phone nearby, to play with \(creature.name)",
+                        symbol: "dot.radiowaves.left.and.right"))
+        case .eggAsk:
+            guard let friend, let creature else { return }
+            if cuddleBlocker(needsPartner: false) != nil {
+                nearby.send(.no, to: friend.id)
+                return
+            }
+            nearby.eggAsk = Nearby.EggAsk(token: friend.id, name: friend.profile.name)
+            show(Banner(title: "\(friend.profile.name) would like an egg with \(creature.name)",
+                        subtitle: "Answer in Family", symbol: "oval.portrait.fill"))
+        case .eggYes:
+            guard let friend, askedToken == friend.id else { return }
+            askedToken = nil
+            guard cuddleBlocker(needsPartner: false) == nil else { return }
+            friendEgg(friend)
+        case .no:
+            guard askedToken == note.f else { return }
+            askedToken = nil
+            show(Banner(title: "\(friend?.profile.name ?? "Your friend") said not now", subtitle: "Maybe another time",
+                        symbol: "oval.portrait"))
+        case .bye:
+            if visitorToken == note.f, let engine = view?.engine {
+                visitorToken = nil
+                sym_engine_pal_action(engine, 3, 2)
+            }
+        }
+    }
+
+    private func friendsChanged() {
+        if let token = visitorToken, nearby.friend(token) == nil, let engine = view?.engine {
+            visitorToken = nil
+            sym_engine_pal_action(engine, 3, 2)
+        }
+    }
+
+    /// Something in Family that wants an answer.
+    var familyBadge: Int {
+        (nearby.eggAsk != nil ? 1 : 0) + (family.eggs.contains { $0.progress >= 1 } ? 1 : 0)
+    }
+
     // MARK: - App lifecycle
 
     func scenePhaseChanged(_ phase: ScenePhase) {
@@ -673,12 +1143,15 @@ final class GameModel {
                 NotificationService.shared.cancelAllNotifications()
                 checkIn()
             }
+            startNearbyIfOn()
             if let engine = view?.engine {
                 pushNeeds(engine)
                 pushClock(engine)
                 lastClockPush = CACurrentMediaTime()
             }
         case .background:
+            nearby.stop()
+            visitorLeft()
             guard let creature else { return }
             decayLive(creature)
             save()

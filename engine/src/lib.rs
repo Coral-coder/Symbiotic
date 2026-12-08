@@ -4,6 +4,7 @@ pub mod game;
 pub use game::{FOOT_DOWN, FOOT_UP};
 pub mod math;
 pub mod meshes;
+pub mod pals;
 pub mod renderer;
 pub mod world;
 
@@ -170,6 +171,49 @@ pub extern "C" fn sym_engine_set_growth(engine: *mut SymEngine, size: f32, plump
         g.form = [f(ears), f(tuft), f(antenna), f(tail)];
         g.pattern = [pattern.clamp(0, 4) as f32, f(pattern_amount)];
     })
+}
+
+#[no_mangle]
+pub extern "C" fn sym_engine_set_pal(engine: *mut SymEngine, slot: i32, kind: i32, h1: f32, h2: f32, h3: f32, size: f32, plump: f32,
+    ears: f32, tuft: f32, antenna: f32, tail: f32, pattern: i32, pattern_amount: f32) {
+    with(engine, |e| {
+        if slot < 0 || slot as usize >= pals::MAX_PALS { return; }
+        let f = |v: f32| if v.is_finite() { math::sat(v) } else { 0.0 };
+        let h = |v: f32| if v.is_finite() { v.rem_euclid(360.0) } else { 0.0 };
+        let size = if size.is_finite() { size.clamp(0.4, 1.3) } else { 1.0 };
+        let kind = if (0..=5).contains(&kind) { kind as u32 } else { 0 };
+        e.game.set_pal(&e.world, slot as usize, kind, [h(h1), h(h2), h(h3)], size, f(plump),
+            [f(ears), f(tuft), f(antenna), f(tail)], [pattern.clamp(0, 4) as f32, f(pattern_amount)]);
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn sym_engine_set_pal_hatch(engine: *mut SymEngine, slot: i32, progress: f32) {
+    with(engine, |e| {
+        if slot < 0 || slot as usize >= pals::MAX_PALS { return; }
+        if let Some(p) = e.game.pals[slot as usize].as_mut() { p.hatch = if progress.is_finite() { math::sat(progress) } else { 0.0 }; }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn sym_engine_pal_action(engine: *mut SymEngine, slot: i32, action: i32) {
+    with(engine, |e| { if slot >= 0 { e.game.pal_action(slot as usize, action); } })
+}
+
+/// the slot of the pal behind the last pal event (petted, cuddled, hatched, arrived, left), then -1
+#[no_mangle]
+pub extern "C" fn sym_engine_take_pal_slot(engine: *mut SymEngine) -> i32 {
+    let mut r = -1;
+    with(engine, |e| { r = e.game.pal_touched; e.game.pal_touched = -1; });
+    r
+}
+
+/// whether a slot holds a pal (a visitor that walked off empties its slot)
+#[no_mangle]
+pub extern "C" fn sym_engine_pal_kind(engine: *mut SymEngine, slot: i32) -> i32 {
+    let mut r = 0;
+    with(engine, |e| { if slot >= 0 && (slot as usize) < pals::MAX_PALS { r = e.game.pals[slot as usize].as_ref().map_or(0, |p| p.kind as i32); } });
+    r
 }
 
 /// what a mini-game is doing, for the app's game screen (see SymPlayState in the header)
