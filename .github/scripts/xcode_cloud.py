@@ -41,6 +41,13 @@ def start(args) -> int:
             raise
         product = None
     if not product:
+        listed = call("GET", "/ciProducts?include=app&limit=200", token)
+        apps = {a["id"]: (a.get("attributes") or {}).get("bundleId") for a in listed.get("included", [])
+                if a.get("type") == "apps"}
+        names = ["{} ({})".format((p.get("attributes") or {}).get("name"),
+                 apps.get((((p.get("relationships") or {}).get("app") or {}).get("data") or {}).get("id"), "?"))
+                 for p in listed.get("data", [])]
+        print("Xcode Cloud products this key can see: {}".format(", ".join(names) or "none"), file=sys.stderr)
         return not_set_up("Xcode Cloud isn't set up for this app (no Xcode Cloud product)")
     workflows = call("GET", "/ciProducts/{}/workflows?limit=200".format(product["id"]), token).get("data", [])
     enabled = [w for w in workflows if (w.get("attributes") or {}).get("isEnabled", True)]
