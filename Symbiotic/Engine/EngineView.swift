@@ -127,6 +127,7 @@ final class EngineView: UIView {
                 pixelHeight = heightPx
                 sym_engine_resize(engine, widthPx, heightPx)
             }
+            sym_engine_set_view_size(engine, Float(bounds.width), Float(bounds.height))
             return
         }
         guard !creationFailed else { return }
@@ -139,6 +140,7 @@ final class EngineView: UIView {
             return
         }
         engine = created
+        sym_engine_set_view_size(created, Float(bounds.width), Float(bounds.height))
         pixelWidth = widthPx
         pixelHeight = heightPx
         lastTimestamp = 0

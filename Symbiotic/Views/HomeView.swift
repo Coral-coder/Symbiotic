@@ -7,6 +7,7 @@ struct HomeView: View {
     @Query(sort: \Creature.birthday, order: .reverse) private var creatures: [Creature]
     @AppStorage("activeCreatureID") private var activeCreatureIDString: String = ""
     @State private var model = GameModel()
+    @State private var sheet: HomeSheet?
 
     private var activeCreature: Creature? {
         if let id = UUID(uuidString: activeCreatureIDString),
@@ -22,8 +23,21 @@ struct HomeView: View {
                 .ignoresSafeArea()
 
             if let creature = activeCreature {
-                CareHUD(creature: creature, model: model)
-                    .transition(.opacity)
+                if model.activeGame == nil && model.results == nil {
+                    CareHUD(creature: creature, model: model) { sheet = $0 }
+                        .transition(.opacity)
+                }
+                GameHUD(model: model)
+                if let result = model.results {
+                    ResultsCard(result: result, model: model)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                PopupLayer(popups: model.popups)
+                    .ignoresSafeArea()
+                if let banner = model.banner {
+                    BannerView(banner: banner)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
             } else {
                 AdoptionOverlay(model: model) { name, palette in
                     adopt(name: name, palette: palette)
@@ -32,6 +46,25 @@ struct HomeView: View {
             }
         }
         .animation(.easeInOut(duration: 0.35), value: activeCreature?.id)
+        .animation(.easeInOut(duration: 0.3), value: model.activeGame)
+        .animation(.spring(duration: 0.45), value: model.results)
+        .animation(.spring(duration: 0.4), value: model.banner)
+        .sheet(item: $sheet) { which in
+            Group {
+                switch which {
+                case .games:
+                    GamesSheet(model: model, name: activeCreature?.name ?? "Bubble")
+                case .wardrobe:
+                    if let creature = activeCreature {
+                        WardrobeSheet(model: model, creature: creature)
+                    }
+                case .goals:
+                    GoalsSheet(model: model, name: activeCreature?.name ?? "Bubble")
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
         .onAppear {
             model.bind(creature: activeCreature, context: modelContext)
             if activeCreature != nil {
@@ -160,6 +193,7 @@ private struct AdoptionOverlay: View {
 private struct CareHUD: View {
     let creature: Creature
     let model: GameModel
+    let open: (HomeSheet) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -186,6 +220,35 @@ private struct CareHUD: View {
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 10) {
+                    Button {
+                        open(.goals)
+                    } label: {
+                        LevelBadge(progress: model.progress)
+                    }
+                    .buttonStyle(.plain)
+                    if model.progress.streak > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Color.orange)
+                            Text("\(model.progress.streak)")
+                                .font(.system(.footnote, design: .rounded, weight: .bold))
+                                .monospacedDigit()
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(model.progress.streak) day streak")
+                    }
+                    RoundIconButton(symbol: "checklist", label: "Goals", count: model.progress.goalsReady) {
+                        open(.goals)
+                    }
+                    RoundIconButton(symbol: "tshirt.fill", label: "Wardrobe") {
+                        open(.wardrobe)
+                    }
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -229,10 +292,15 @@ private struct CareHUD: View {
                          enabled: !model.isSleeping) {
                 model.feed()
             }
-            ActionButton(title: "Play", symbol: "circle.circle.fill",
+            ActionButton(title: "Ball", symbol: "circle.circle.fill",
                          tint: Color(hue: 0.58, saturation: 0.4, brightness: 0.98),
                          enabled: !model.isSleeping) {
                 model.play()
+            }
+            ActionButton(title: "Games", symbol: "gamecontroller.fill",
+                         tint: Color(hue: 0.96, saturation: 0.45, brightness: 0.98),
+                         enabled: true) {
+                open(.games)
             }
             if model.isSleeping {
                 ActionButton(title: "Wake", symbol: "sun.max.fill",

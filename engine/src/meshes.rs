@@ -494,12 +494,19 @@ pub fn nest(m: &mut MeshB, rng: &mut Rng) {
     m.smooth(v1, i1);
 }
 
-pub fn berry(m: &mut MeshB) {
-    blob(m, 2, [0.0, 0.1, 0.0], [0.1, 0.095, 0.1], mat::GLOSS, &|d| 1.0 - 0.08 * d[1].max(0.0).powi(4), &|_, d| lerp3([0.45, 0.02, 0.1], [0.85, 0.08, 0.18], 0.5 + 0.5 * d[1]), &|_| 0.0);
+/// a berry: 0 a ripe red one, 1 a shiny golden one, 2 a sour green-purple one with pale speckles
+pub fn berry(m: &mut MeshB, variant: u32) {
+    let (lo, hi): (V3, V3) = match variant { 1 => ([0.7, 0.32, 0.0], [1.0, 0.72, 0.04]), 2 => ([0.14, 0.02, 0.2], [0.36, 0.08, 0.42]), _ => ([0.45, 0.02, 0.1], [0.85, 0.08, 0.18]) };
+    let speck = variant == 2;
+    blob(m, 2, [0.0, 0.1, 0.0], [0.1, 0.095, 0.1], mat::GLOSS, &|d| 1.0 - 0.08 * d[1].max(0.0).powi(4) - if speck { 0.04 * ((d[0] * 23.0).sin() * (d[2] * 19.0).sin()).max(0.0) } else { 0.0 },
+        &|_, d| { let c = lerp3(lo, hi, 0.5 + 0.5 * d[1]); if speck && ((d[0] * 31.0).sin() * (d[1] * 27.0).sin() * (d[2] * 29.0).sin()) > 0.35 { [0.35, 0.7, 0.1] } else { c } }, &|_| 0.0);
+    let leaf = if variant == 2 { [0.25, 0.22, 0.08] } else { [0.15, 0.4, 0.07] };
     let s = m.vert([0.0, 0.19, 0.0], [0.0, 1.0, 0.0], [0.1, 0.3, 0.05], mat::PLAIN, 0.0);
-    let a = m.vert([0.07, 0.22, 0.02], [0.0, 1.0, 0.0], [0.15, 0.4, 0.07], mat::PLAIN, 0.0);
-    let b = m.vert([0.04, 0.2, -0.04], [0.0, 1.0, 0.0], [0.15, 0.4, 0.07], mat::PLAIN, 0.0);
+    let a = m.vert([0.07, 0.22, 0.02], [0.0, 1.0, 0.0], leaf, mat::PLAIN, 0.0);
+    let b = m.vert([0.04, 0.2, -0.04], [0.0, 1.0, 0.0], leaf, mat::PLAIN, 0.0);
     m.tri(s, a, b); m.tri(s, b, a);
+    let c = m.vert([-0.06, 0.21, 0.03], [0.0, 1.0, 0.0], leaf, mat::PLAIN, 0.0);
+    m.tri(s, c, a); m.tri(s, a, c);
 }
 
 pub fn ball(m: &mut MeshB) {

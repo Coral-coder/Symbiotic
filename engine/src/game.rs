@@ -10,6 +10,28 @@ pub const EV_SLEPT: u32 = 8;
 pub const EV_WOKE: u32 = 16;
 pub const EV_POKED: u32 = 32;
 pub const EV_SPLASH: u32 = 64;
+pub const EV_CAUGHT: u32 = 128;
+pub const EV_SOUR: u32 = 256;
+pub const EV_FOUND: u32 = 512;
+pub const EV_GAME_OVER: u32 = 1024;
+pub const EV_GOLD: u32 = 2048;
+pub const EV_MISSED: u32 = 4096;
+
+/// the mini-game being played
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Play { None, Rush, Seek }
+pub const B_RED: u32 = 0;
+pub const B_GOLD: u32 = 1;
+pub const B_SOUR: u32 = 2;
+/// a berry in Berry Rush: falls from the sky, waits on the ground a few seconds, then spoils
+#[derive(Clone, Copy)]
+pub struct RushBerry { pub p: V3, pub v: V3, pub kind: u32, pub ground_t: f32, pub landed: bool, pub spin: f32, pub ground: f32 }
+pub const RUSH_TIME: f32 = 45.0;
+pub const SEEK_ROUNDS: u32 = 3;
+pub const HIDE_TIME: f32 = 3.4;
+const SEEK_GIVE_UP: f32 = 50.0;
+pub fn berry_life(kind: u32) -> f32 { if kind == B_GOLD { 2.8 } else { 3.8 } }
+pub fn berry_col(kind: u32) -> V3 { match kind { B_GOLD => [1.0, 0.82, 0.25], B_SOUR => [0.55, 0.85, 0.25], _ => [1.0, 0.3, 0.4] } }
 
 /// leg hips in the body frame (x right, y up, z forward), relative to the body centre
 pub const HIPS: [V3; 4] = [[-0.19, -0.16, 0.16], [0.19, -0.16, 0.16], [-0.19, -0.16, -0.16], [0.19, -0.16, -0.16]];
@@ -32,6 +54,8 @@ pub const P_SPARK: u32 = 3;
 pub const P_FIREFLY: u32 = 4;
 pub const P_BUTTERFLY: u32 = 5;
 pub const P_PETAL: u32 = 6;
+pub const P_RING: u32 = 7;
+pub const P_NOTE: u32 = 8;
 
 pub struct Critter { pub p: V3, pub v: V3, pub home: V3, pub col: V3, pub phase: f32, pub kind: u32 }
 
@@ -56,7 +80,13 @@ pub struct Game {
     pub blink: f32, next_blink: f32,
     pub look: [f32; 2], look_target: V3,
     pub happy_eyes: f32, pub mouth_open: f32, pub smile: f32, pub blush: f32, pub sleep_k: f32, pub surprise: f32,
+    pub chew: f32, pub sour: f32, pub eager: f32, pub sad: f32, chew_t: f32, sour_t: f32, celebrate_t: f32,
     pet_t: f32, pet_cool: f32, pet_hand: Option<V3>,
+    // mini-games
+    pub play: Play, pub play_t: f32, pub score: i32, pub combo: u32, pub best_combo: u32, pub caught: u32, pub last_gain: i32,
+    spawn_t: f32, pub rush: Vec<RushBerry>, pub arena: V3,
+    pub seek_round: u32, pub seek_phase: u32, pub seek_t: f32, seek_misses: u32, hide: Option<V3>, next_hint: f32,
+    pub accessory: u32,
     // things
     pub berry: Option<(V3, V3, f32)>,
     pub ball: Option<(V3, V3, Q, f32)>, kicks: u32,
@@ -87,7 +117,12 @@ impl Game {
             body_h: STAND, body_hv: 0.0, hop_y: 0.0, hop_v: 0.0,
             blink: 0.0, next_blink: 2.0, look: [0.0; 2], look_target: [0.0; 3],
             happy_eyes: 0.0, mouth_open: 0.0, smile: 0.6, blush: 0.0, sleep_k: 0.0, surprise: 0.0,
+            chew: 0.0, sour: 0.0, eager: 0.0, sad: 0.0, chew_t: 0.0, sour_t: 0.0, celebrate_t: 0.0,
             pet_t: 0.0, pet_cool: 0.0, pet_hand: None,
+            play: Play::None, play_t: 0.0, score: 0, combo: 0, best_combo: 0, caught: 0, last_gain: 0,
+            spawn_t: 0.0, rush: vec![], arena: pos,
+            seek_round: 0, seek_phase: 0, seek_t: 0.0, seek_misses: 0, hide: None, next_hint: 0.0,
+            accessory: 0,
             berry: None, ball: None, kicks: 0, particles: vec![], critters: vec![], ripples: vec![], tap_mark: None,
             hunger: 0.8, energy: 0.8, happiness: 0.8, hour: 13.0, events: 0,
             cam_yaw: yaw + PI + 0.5, cam_pitch: 0.38, cam_dist: 7.0, focus: add(pos, [0.0, 0.5, 0.0]), cam_idle: 0.0,
@@ -172,6 +207,17 @@ impl Game {
     pub fn zoom(&mut self, f: f32) { if f > 0.0 { self.cam_dist = clamp(self.cam_dist / f, 3.2, 16.0); self.cam_idle = 0.0; } }
 
     fn tap(&mut self, w: &World, x: f32, y: f32, on_bubble: bool) {
+        if self.play == Play::Seek {
+            if self.seek_phase != 1 { return; }
+            if on_bubble { self.found(None); return; }
+            // a wrong guess: a little puff where the tap landed, and the round is worth a bit less
+            self.seek_misses += 1;
+            let (ro, rd) = self.ray(x, y);
+            if let Some((p, _)) = w.raycast(ro, rd) {
+                for _ in 0..6 { self.spawn(P_SPARK, add(p, [0.0, 0.15, 0.0]), [self.rng.r(-0.5, 0.5), self.rng.r(0.3, 0.9), self.rng.r(-0.5, 0.5)], 0.5, 0.07, [0.85, 0.85, 0.9]); }
+            }
+            return;
+        }
         if on_bubble {
             self.events |= EV_POKED;
             self.surprise = 1.0; self.wob = 0.9; self.wob_dir = norm(sub(self.body_center(), self.cam.eye));
@@ -217,7 +263,7 @@ impl Game {
     pub fn action(&mut self, w: &World, a: i32) {
         match a {
             1 => { // feed: a berry drops from the sky a little in front of Bubble, toward the camera
-                if self.mode == Mode::Sleep || self.mode == Mode::ToBed { return; }
+                if self.mode == Mode::Sleep || self.mode == Mode::ToBed || self.play != Play::None { return; }
                 let to_cam = norm([self.cam.eye[0] - self.pos[0], 0.0, self.cam.eye[2] - self.pos[2]]);
                 let side = [-to_cam[2], 0.0, to_cam[0]];
                 let mut spot = add(self.pos, add(mul(to_cam, 1.6), mul(side, self.rng.r(-0.8, 0.8))));
@@ -228,7 +274,7 @@ impl Game {
                 self.set_mode(Mode::Food, 12.0);
             }
             2 => { // play: the ball bounces in from the camera side and rolls past Bubble
-                if self.mode == Mode::Sleep || self.mode == Mode::ToBed { return; }
+                if self.mode == Mode::Sleep || self.mode == Mode::ToBed || self.play != Play::None { return; }
                 let to_cam = norm([self.cam.eye[0] - self.pos[0], 0.0, self.cam.eye[2] - self.pos[2]]);
                 let side = [-to_cam[2], 0.0, to_cam[0]];
                 let start = add(add(self.pos, mul(to_cam, 2.2)), [0.0, 1.8, 0.0]);
@@ -239,10 +285,14 @@ impl Game {
                 self.surprise = 0.5;
             }
             3 => { // rest: walk home and curl up
-                if self.mode == Mode::Sleep { return; }
+                if self.mode == Mode::Sleep || self.play != Play::None { return; }
                 self.target = w.nest; self.has_target = true; self.set_mode(Mode::ToBed, 60.0);
             }
             4 => { if self.mode == Mode::Sleep || self.mode == Mode::ToBed { self.wake(); } }
+            5 => self.start_rush(w),
+            6 => self.start_seek(w),
+            7 => self.stop_play(),
+            8 => { if self.mode != Mode::Sleep { self.celebrate_t = 2.6; } }
             _ => {}
         }
     }
@@ -251,6 +301,205 @@ impl Game {
         self.set_mode(Mode::Wake, 1.4); self.sq_v += 3.0;
     }
     fn hop(&mut self, v: f32) { if self.hop_y <= 0.001 { self.hop_v = v; self.sq_v -= 3.0; } }
+
+    // ---------- mini-games ----------
+    fn clear_play(&mut self) {
+        for b in std::mem::take(&mut self.rush) { self.pop(b.p, b.kind); }
+        self.play = Play::None; self.hide = None;
+        self.cam_dist = 7.0; self.cam_pitch = 0.38;
+    }
+    fn pop(&mut self, p: V3, kind: u32) {
+        let col = berry_col(kind);
+        for _ in 0..5 { self.spawn(P_SPARK, add(p, [0.0, 0.12, 0.0]), [self.rng.r(-0.6, 0.6), self.rng.r(0.4, 1.1), self.rng.r(-0.6, 0.6)], 0.5, 0.06, col); }
+    }
+    /// ends a game early, with no score
+    fn stop_play(&mut self) {
+        if self.play == Play::None { return; }
+        self.clear_play();
+        self.has_target = false;
+        if self.mode != Mode::Sleep { self.set_mode(Mode::Idle, 2.0); }
+    }
+    /// a game ran its course: the score stays readable until the next game starts
+    fn finish_play(&mut self) {
+        self.clear_play();
+        self.events |= EV_GAME_OVER;
+        self.has_target = false; self.set_mode(Mode::Idle, 2.5);
+        self.celebrate_t = 2.0;
+    }
+    fn reset_play(&mut self) {
+        self.score = 0; self.combo = 0; self.best_combo = 0; self.caught = 0; self.last_gain = 0;
+        self.seek_round = 0; self.seek_phase = 0; self.seek_t = 0.0; self.seek_misses = 0;
+        self.berry = None; self.ball = None; self.pet_t = 0.0;
+    }
+    /// Berry Rush: berries rain onto the meadow for 45 seconds. Tap the ground to send Bubble after them; gold ones are
+    /// worth five, sour ones cost three and break the streak, and every five in a row adds to the multiplier.
+    fn start_rush(&mut self, _w: &World) {
+        if self.mode == Mode::Sleep || self.mode == Mode::ToBed { self.events |= EV_WOKE; }
+        self.clear_play(); self.reset_play();
+        self.play = Play::Rush; self.play_t = RUSH_TIME; self.spawn_t = 1.4;
+        self.arena = self.pos; self.has_target = false;
+        self.set_mode(Mode::Idle, 1.0e3);
+        self.cam_dist = 8.0; self.cam_pitch = 0.78; self.cam_idle = 0.0;
+        self.surprise = 0.7; self.hop(3.4);
+    }
+    fn rush_step(&mut self, w: &World, dt: f32) {
+        self.play_t -= dt;
+        if self.play_t > 1.0 {
+            self.spawn_t -= dt;
+            if self.spawn_t <= 0.0 {
+                let prog = 1.0 - self.play_t / RUSH_TIME;
+                self.spawn_t = mix(1.3, 0.62, prog) * self.rng.r(0.75, 1.25);
+                let r = self.rng.f();
+                let kind = if r < 0.1 { B_GOLD } else if r < 0.22 + 0.14 * prog { B_SOUR } else { B_RED };
+                let c = lerp3(self.arena, self.pos, 0.5);
+                for _ in 0..24 {
+                    let a = self.rng.r(0.0, TAU); let d = self.rng.r(1.3, 4.3);
+                    let (x, z) = (c[0] + a.cos() * d, c[2] + a.sin() * d);
+                    if !w.walkable(x, z) || len2(x - self.pos[0], z - self.pos[2]) < 1.2 { continue; }
+                    if self.rush.iter().any(|b| len2(b.p[0] - x, b.p[2] - z) < 0.9) { continue; }
+                    let g = w.height(x, z);
+                    let spin = self.rng.r(0.0, TAU);
+                    self.rush.push(RushBerry { p: [x, g + 5.5, z], v: [0.0, -1.5, 0.0], kind, ground_t: 0.0, landed: false, spin, ground: g });
+                    break;
+                }
+            }
+        }
+        let c = self.body_center();
+        let mut i = 0;
+        while i < self.rush.len() {
+            let mut b = self.rush[i];
+            let g = b.ground;
+            b.v[1] -= 9.8 * dt; b.p[1] += b.v[1] * dt;
+            if b.p[1] <= g {
+                b.p[1] = g;
+                if !b.landed { b.landed = true; b.v[1] = 1.3; } else { b.v[1] = 0.0; }
+            }
+            if b.landed { b.ground_t += dt; }
+            let near = len2(b.p[0] - self.pos[0], b.p[2] - self.pos[2]) < 0.55 && b.p[1] < c[1] + 0.4;
+            if near { self.rush.remove(i); self.rush_catch(b); continue; }
+            if b.ground_t > berry_life(b.kind) {
+                self.rush.remove(i);
+                self.pop(b.p, b.kind);
+                if b.kind != B_SOUR { self.combo = 0; self.events |= EV_MISSED; }
+                continue;
+            }
+            self.rush[i] = b; i += 1;
+        }
+        if self.play_t <= 0.0 { self.play_t = 0.0; self.finish_play(); }
+    }
+    fn rush_catch(&mut self, b: RushBerry) {
+        let c = self.body_center();
+        self.sq_v -= 3.5; self.wob = 0.55; self.wob_dir = [0.0, 1.0, 0.0]; self.chew_t = 0.75;
+        if b.kind == B_SOUR {
+            self.score = (self.score - 3).max(0); self.combo = 0; self.last_gain = -3;
+            self.sour_t = 1.5; self.events |= EV_SOUR; self.wob = 0.9;
+            for _ in 0..9 { self.spawn(P_SPARK, add(c, [self.rng.r(-0.25, 0.25), 0.2, self.rng.r(-0.25, 0.25)]), [self.rng.r(-0.7, 0.7), self.rng.r(0.3, 1.0), self.rng.r(-0.7, 0.7)], 0.8, 0.1, [0.55, 0.85, 0.25]); }
+            return;
+        }
+        self.combo += 1; self.best_combo = self.best_combo.max(self.combo); self.caught += 1;
+        let mult = (1 + self.combo / 5).min(4) as i32;
+        let base = if b.kind == B_GOLD { 5 } else { 1 };
+        self.last_gain = base * mult; self.score += self.last_gain;
+        self.events |= EV_CAUGHT;
+        let col = berry_col(b.kind);
+        let n = if b.kind == B_GOLD { self.events |= EV_GOLD; 12 } else { 5 };
+        for _ in 0..n { self.spawn(P_SPARK, add(c, [0.0, 0.25, 0.0]), [self.rng.r(-0.8, 0.8), self.rng.r(0.8, 1.8), self.rng.r(-0.8, 0.8)], 0.8, 0.09, col); }
+        if self.combo % 5 == 0 {
+            for k in 0..3 { self.spawn(P_HEART, add(c, [(k as f32 - 1.0) * 0.2, 0.45, 0.0]), [(k as f32 - 1.0) * 0.2, 0.7, 0.0], 1.3, 0.14, [1.0, 0.4, 0.55]); }
+            self.hop(2.6);
+        }
+    }
+
+    /// Hide and Seek: Bubble hides behind a bush or rock while the player counts, then the player looks around the
+    /// island and taps him. Quicker finds score more; wrong guesses cost a little. Three rounds.
+    fn start_seek(&mut self, w: &World) {
+        self.clear_play(); self.reset_play();
+        self.play = Play::Seek;
+        self.arena = self.pos;
+        self.cam_dist = 9.0; self.cam_pitch = 0.42; self.cam_idle = 0.0;
+        self.begin_hide(w);
+    }
+    fn begin_hide(&mut self, w: &World) {
+        self.seek_round += 1; self.seek_phase = 0; self.seek_t = HIDE_TIME; self.seek_misses = 0;
+        self.has_target = false; self.set_mode(Mode::Idle, 1.0e3);
+        let prev = self.pos;
+        let spot = self.pick_hide(w, prev);
+        self.hide = Some(spot);
+        // he scurries off while the player's eyes are closed
+        self.pos = spot; self.vel = [0.0; 3]; self.speed = 0.0;
+        let fx = sub(self.arena, spot);
+        self.yaw = fx[0].atan2(fx[2]);
+        for k in 0..4 { let f = self.ideal_foot(w, k, 0.0); self.feet[k] = Foot { pos: f, from: f, to: f, t: 1.0, swing: false, dur: 0.2 }; }
+        self.body_h = STAND; self.body_hv = 0.0; self.hop_y = 0.0; self.hop_v = 0.0;
+        self.look_target = add(self.arena, [0.0, 0.5, 0.0]);
+        self.next_hint = 11.0;
+    }
+    fn pick_hide(&mut self, w: &World, prev: V3) -> V3 {
+        let eye = [self.cam.eye[0], self.cam.eye[2]];
+        let a0 = self.arena;
+        for tries in 0..60 {
+            let Some(o) = (if w.hides.is_empty() { None } else { Some(w.hides[self.rng.i(w.hides.len())]) }) else { break };
+            let d = len2(o[0] - a0[0], o[1] - a0[2]);
+            let (lo, hi) = if tries < 40 { (3.5, 10.0) } else { (2.5, 14.0) };
+            if d < lo || d > hi { continue; }
+            // mostly somewhere in front of the player, so a look around the view finds him
+            let cf = norm([self.cam.at[0] - eye[0], 0.0, self.cam.at[2] - eye[1]]);
+            let ahead = (o[0] - eye[0]) * cf[0] + (o[1] - eye[1]) * cf[2];
+            if tries < 30 && ahead < 3.0 { continue; }
+            // behind it as the camera sees it now, or from another side (the player will look around)
+            let from = if self.rng.chance(0.55) { eye } else { let a = self.rng.r(0.0, TAU); [a0[0] + a.cos() * 8.0, a0[2] + a.sin() * 8.0] };
+            let away = norm([o[0] - from[0], 0.0, o[1] - from[1]]);
+            let side = [-away[2], 0.0, away[0]];
+            for s in [0.0f32, 0.25, -0.25] {
+                let dd = o[2] + 0.5;
+                let (x, z) = (o[0] + away[0] * dd + side[0] * s, o[1] + away[2] * dd + side[2] * s);
+                if !w.walkable(x, z) || len2(x - prev[0], z - prev[2]) < 2.5 { continue; }
+                return [x, w.height(x, z), z];
+            }
+        }
+        // nothing to hide behind nearby: somewhere off to the side, out of view
+        for _ in 0..60 {
+            let a = self.rng.r(0.0, TAU); let d = self.rng.r(5.0, 9.0);
+            let (x, z) = (a0[0] + a.cos() * d, a0[2] + a.sin() * d);
+            if w.walkable(x, z) { return [x, w.height(x, z), z]; }
+        }
+        self.pos
+    }
+    fn found(&mut self, gain: Option<i32>) {
+        let secs = self.seek_t;
+        self.last_gain = gain.unwrap_or_else(|| (100 - (secs * 2.5) as i32 - 10 * self.seek_misses as i32).max(10));
+        self.score += self.last_gain;
+        self.events |= EV_FOUND;
+        self.seek_phase = 2; self.seek_t = 2.6;
+        self.surprise = 1.0; self.sq_v -= 4.0; self.wob = 0.8; self.hop(4.4);
+        let c = self.body_center();
+        for _ in 0..10 { self.spawn(P_SPARK, add(c, [0.0, 0.3, 0.0]), [self.rng.r(-1.0, 1.0), self.rng.r(1.0, 2.0), self.rng.r(-1.0, 1.0)], 0.9, 0.1, [1.0, 0.9, 0.5]); }
+        for k in 0..3 { self.spawn(P_HEART, add(c, [(k as f32 - 1.0) * 0.25, 0.5, 0.0]), [(k as f32 - 1.0) * 0.2, 0.6, 0.0], 1.6, 0.15, [1.0, 0.4, 0.55]); }
+    }
+    fn seek_step(&mut self, w: &World, dt: f32) {
+        match self.seek_phase {
+            0 => { self.seek_t -= dt; if self.seek_t <= 0.0 { self.seek_phase = 1; self.seek_t = 0.0; } }
+            1 => {
+                self.seek_t += dt;
+                self.has_target = false;
+                // giggles give him away after a while, then little hops
+                if self.seek_t > self.next_hint {
+                    self.next_hint = self.seek_t + if self.seek_t > 25.0 { 2.5 } else { 4.0 };
+                    let c = self.body_center();
+                    for k in 0..2 { self.spawn(P_NOTE, add(c, [0.1 * k as f32, 0.45, 0.0]), [self.rng.r(-0.2, 0.2), 0.55, self.rng.r(-0.2, 0.2)], 1.8, 0.13, [1.0, 0.85, 0.4]); }
+                    self.wob = 0.5; self.sq_v -= 2.0;
+                    if self.seek_t > 25.0 { self.hop(3.2); }
+                }
+                if self.seek_t > SEEK_GIVE_UP { self.found(Some(5)); }
+            }
+            _ => {
+                self.seek_t -= dt;
+                if self.seek_t <= 0.0 {
+                    if self.seek_round >= SEEK_ROUNDS { self.finish_play(); } else { self.arena = self.pos; self.begin_hide(w); }
+                }
+            }
+        }
+    }
 
     fn spawn(&mut self, kind: u32, p: V3, v: V3, life: f32, size: f32, col: V3) {
         if self.particles.len() >= 160 { return; }
@@ -264,6 +513,7 @@ impl Game {
         self.t += dt;
         if let Some(tc) = self.touch.as_mut() { tc.t += dt; }
         self.think(w, dt);
+        match self.play { Play::Rush => self.rush_step(w, dt), Play::Seek => self.seek_step(w, dt), Play::None => {} }
         self.walk(w, dt);
         self.springs(w, dt);
         self.face(dt);
@@ -288,10 +538,19 @@ impl Game {
                 }
             }
         }
+        if self.celebrate_t > 0.0 {
+            self.celebrate_t -= dt;
+            if self.mode != Mode::Sleep && self.hop_y <= 0.001 && self.hop_v == 0.0 && self.celebrate_t > 0.3 {
+                self.hop(3.9);
+                let c = self.body_center();
+                for _ in 0..6 { let col = [[1.0, 0.85, 0.3], [0.5, 0.8, 1.0], [1.0, 0.5, 0.7]][self.rng.i(3)]; self.spawn(P_SPARK, add(c, [0.0, 0.35, 0.0]), [self.rng.r(-1.2, 1.2), self.rng.r(1.4, 2.4), self.rng.r(-1.2, 1.2)], 1.0, 0.1, col); }
+                self.spawn(P_HEART, add(c, [0.0, 0.5, 0.0]), [self.rng.r(-0.2, 0.2), 0.6, 0.0], 1.5, 0.15, [1.0, 0.4, 0.55]);
+            }
+        }
         match self.mode {
             Mode::Idle => {
                 self.has_target = false;
-                if self.mode_t <= 0.0 && self.pet_t <= 0.0 {
+                if self.mode_t <= 0.0 && self.pet_t <= 0.0 && self.play == Play::None {
                     let r = self.rng.f();
                     if self.happiness > 0.65 && r < 0.18 && !sleepy { self.set_mode(Mode::Hop, 1.2); self.hop(3.6); }
                     else { self.pick_wander(w); }
@@ -394,7 +653,7 @@ impl Game {
 
     fn walk(&mut self, w: &World, dt: f32) {
         let sleepy = self.energy < 0.25;
-        let base = if self.mode == Mode::Ball { 2.1 } else if self.mode == Mode::Food { 1.5 } else if sleepy { 0.55 } else { 0.95 };
+        let base = if self.play == Play::Rush { 2.7 } else if self.mode == Mode::Ball { 2.1 } else if self.mode == Mode::Food { 1.5 } else if sleepy { 0.55 } else { 0.95 };
         let mut want = [0.0f32; 3];
         if self.has_target {
             let to = [self.target[0] - self.pos[0], 0.0, self.target[2] - self.pos[2]];
@@ -422,7 +681,7 @@ impl Game {
             want = [0.0; 3];
             if self.mode == Mode::Wander || self.mode == Mode::GoTo { self.has_target = false; }
         }
-        let acc = if self.mode == Mode::Ball { 4.0 } else { 3.0 };
+        let acc = if self.play == Play::Rush { 7.0 } else if self.mode == Mode::Ball { 4.0 } else { 3.0 };
         let old_v = self.vel;
         let k = damp(acc, dt);
         self.vel = lerp3(self.vel, want, k);
@@ -502,6 +761,9 @@ impl Game {
             _ => {}
         }
         if self.pet_t > 0.0 && self.mode != Mode::Sleep { rest = 0.9; stand = STAND - 0.04; }
+        if self.play == Play::Seek && self.seek_phase == 1 { rest = 0.88; stand = STAND - 0.05; }
+        if self.chew_t > 0.0 { rest -= 0.04 * (self.t * 22.0).sin().abs(); }
+        if self.sour_t > 0.0 { rest -= 0.06; }
         if self.energy < 0.25 && self.mode != Mode::Sleep { stand -= 0.04; rest -= 0.04; }
         // breathing
         rest += (self.t * if self.mode == Mode::Sleep { 1.3 } else { 2.2 }).sin() * 0.018;
@@ -547,12 +809,32 @@ impl Game {
         self.blink = (self.blink - dt * 7.0).max(0.0);
         let sleep = if self.mode == Mode::Sleep { 1.0 } else { 0.0 };
         self.sleep_k += (sleep - self.sleep_k) * damp(3.0, dt);
-        let happy = if self.pet_t > 0.0 || self.mode == Mode::Hop || (self.mode == Mode::Eat && self.mode_t < 1.0) { 1.0 } else { 0.0 };
+        self.chew_t = (self.chew_t - dt).max(0.0); self.sour_t = (self.sour_t - dt).max(0.0);
+        let found = self.play == Play::Seek && self.seek_phase == 2;
+        let happy = if self.pet_t > 0.0 || self.mode == Mode::Hop || self.celebrate_t > 0.0 || found || (self.mode == Mode::Eat && self.mode_t < 1.0) { 1.0 }
+            else if self.play == Play::Seek && self.seek_phase == 1 { 0.55 } else { 0.0 };
         self.happy_eyes += (happy - self.happy_eyes) * damp(8.0, dt);
-        let mo = if self.mode == Mode::Eat { let k = 1.7 - self.mode_t; if k < 0.6 { sstep(0.0, 0.3, k) } else { 0.25 * (k * 18.0).sin().abs() * sstep(1.7, 1.2, k) } }
+        // chewing: after a bite, the cheeks puff and the mouth works
+        let eat_k = 1.7 - self.mode_t;
+        let chew = if self.chew_t > 0.0 || (self.mode == Mode::Eat && eat_k > 0.6 && eat_k < 1.5) { 1.0 } else { 0.0 };
+        self.chew += (chew - self.chew) * damp(12.0, dt);
+        let sour = if self.sour_t > 0.0 { 1.0 } else { 0.0 };
+        self.sour += (sour - self.sour) * damp(14.0, dt);
+        // eager: food is coming or lying close by
+        let mut eager = 0.0;
+        if self.mode == Mode::Food && self.berry.is_some() { eager = 1.0; }
+        if self.play == Play::Rush && self.rush.iter().any(|b| b.kind != B_SOUR && len2(b.p[0] - self.pos[0], b.p[2] - self.pos[2]) < 3.0) { eager = 1.0; }
+        if self.mode == Mode::Ball { eager = 0.6; }
+        self.eager += (eager - self.eager) * damp(6.0, dt);
+        // sad: hungry or lonely, unless something good is happening
+        let low = self.hunger.min(self.happiness);
+        let mut sad = sat((0.32 - low) / 0.25);
+        if self.mode == Mode::Sleep || self.pet_t > 0.0 || happy > 0.0 || self.play != Play::None || eager > 0.0 { sad = 0.0; }
+        self.sad += (sad - self.sad) * damp(2.5, dt);
+        let mo = if self.chew > 0.5 { 0.0 } else if self.mode == Mode::Eat { let k = 1.7 - self.mode_t; if k < 0.6 { sstep(0.0, 0.3, k) } else { 0.25 * (k * 18.0).sin().abs() * sstep(1.7, 1.2, k) } }
             else if self.mode == Mode::Ball && self.speed > 1.0 { 0.45 } else if self.surprise > 0.3 { 0.5 } else if self.mode == Mode::Hop { 0.35 } else { 0.0 };
         self.mouth_open += (mo - self.mouth_open) * damp(10.0, dt);
-        let sm = 0.25 + 0.75 * self.happiness - 0.5 * sat(0.3 - self.hunger) * 3.0;
+        let sm = if found || self.celebrate_t > 0.0 { 1.0 } else { 0.25 + 0.75 * self.happiness - 0.5 * sat(0.3 - self.hunger) * 3.0 - 0.6 * self.sour };
         self.smile += (clamp(sm, -0.6, 1.0) - self.smile) * damp(2.0, dt);
         let bl = if self.pet_t > 0.0 { 1.0 } else { 0.35 * self.happiness };
         self.blush += (bl - self.blush) * damp(3.0, dt);
@@ -659,11 +941,13 @@ impl Game {
 
     // ---------- camera ----------
     pub fn update_cam(&mut self, w: &World, dt: f32) {
-        let want = add(self.pos, [0.0, 0.55, 0.0]);
+        // while Bubble hides, the camera stays where the player is looking from
+        let hiding = self.play == Play::Seek && self.seek_phase < 2;
+        let want = add(if hiding { self.arena } else { self.pos }, [0.0, 0.55, 0.0]);
         self.focus = lerp3(self.focus, want, damp(4.0, dt));
         self.cam_idle += dt;
         // when left alone a while, drift gently behind-and-beside Bubble's view
-        if self.cam_idle > 8.0 && self.speed > 0.3 {
+        if self.cam_idle > 8.0 && self.speed > 0.3 && self.play == Play::None {
             let behind = self.yaw + PI + 0.6;
             self.cam_yaw += ang_diff(self.cam_yaw, behind) * damp(0.15, dt);
         }
@@ -685,6 +969,13 @@ impl Game {
         let far = m_xform(&inv, [nx, ny, 0.5]);
         let p = [far[0] / far[3], far[1] / far[3], far[2] / far[3]];
         (self.cam.eye, norm(sub(p, self.cam.eye)))
+    }
+    /// a world point on screen, in view points (x, y, in front of the camera)
+    pub fn to_screen(&self, p: V3) -> (f32, f32, bool) {
+        let c = m_xform(&self.cam.vp, p);
+        if c[3] <= 1e-4 { return (0.0, 0.0, false); }
+        let (nx, ny) = (c[0] / c[3], c[1] / c[3]);
+        ((nx * 0.5 + 0.5) * self.view_w, (0.5 - ny * 0.5) * self.view_h, nx.abs() < 1.1 && ny.abs() < 1.1)
     }
     fn hit_bubble(&self, x: f32, y: f32) -> bool {
         let (ro, rd) = self.ray(x, y);

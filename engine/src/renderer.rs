@@ -32,7 +32,7 @@ struct GU {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct BU {
     q: V4, c: V4, bmin: V4, bmax: V4, feet: [V4; 4], hips: [V4; 4], nub: V4, shape: V4,
-    col1: V4, col2: V4, col3: V4, face: V4, face2: V4, wob: V4,
+    col1: V4, col2: V4, col3: V4, face: V4, face2: V4, wob: V4, face3: V4, face4: V4,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -264,7 +264,7 @@ impl Renderer {
                 Mk::Log => meshes::log(&mut m, &mut rng),
                 Mk::Fern => meshes::fern(&mut m, &mut rng),
                 Mk::Nest => meshes::nest(&mut m, &mut rng),
-                Mk::Berry => meshes::berry(&mut m),
+                Mk::Berry => meshes::berry(&mut m, def.variant),
                 Mk::Ball => meshes::ball(&mut m),
             }
             let radius = m.v.iter().map(|v| len(v.p)).fold(0.1f32, f32::max);
@@ -354,7 +354,8 @@ impl Renderer {
         let (bc, bq) = game.body_frame();
         let mut sph = [[0.0f32; 4]; 8];
         sph[0] = v4(bc, 0.34);
-        for k in 0..4 { let f = foot_world(game, k); sph[1 + k] = v4(f, 0.058); }
+        let air = sstep(0.0, 0.08, game.hop_y);
+        for k in 0..4 { let f = foot_world(game, k); sph[1 + k] = v4(f, 0.058 * (1.0 - air)); }
         if let Some((p, _, _, _)) = game.ball { sph[5] = v4(p, 0.17); }
         if let Some((p, _, _)) = game.berry { sph[6] = v4(add(p, [0.0, 0.1, 0.0]), 0.1); }
         let mut rip = [[0.0f32; 4]; 4];
@@ -385,19 +386,29 @@ impl Renderer {
         let mut dynamic: Vec<(usize, InstG)> = vec![];
         if let Some((p, _, _)) = game.berry { dynamic.push((self.berry_mesh, [p[0], p[1], p[2], 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0])); }
         if let Some((p, _, q, _)) = game.ball { dynamic.push((self.ball_mesh, [p[0], p[1], p[2], 1.0, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, 0.0])); }
+        // Berry Rush: big bright berries that spin as they fall and pulse when they are about to spoil
+        for b in &game.rush {
+            let left = crate::game::berry_life(b.kind) - b.ground_t;
+            let pulse = if b.landed && left < 1.0 { 1.0 + 0.18 * (b.ground_t * 18.0).sin() } else { 1.0 };
+            let q = q_yaw(b.spin + game.t * if b.landed { 0.8 } else { 4.0 });
+            dynamic.push((self.berry_mesh + b.kind as usize, [b.p[0], b.p[1], b.p[2], 1.3 * pulse, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, 0.0]));
+        }
+        let hiding = game.play == crate::game::Play::Seek && game.seek_phase < 2;
         for pass in 0..2 {
             for (k, m) in self.meshes.iter().enumerate() {
                 if pass == 1 && !m.casts { continue; }
                 let start = self.scratch.len() as u32;
                 let pl = if pass == 0 { &main_planes } else { &sh_planes };
-                for inst in self.insts[k].iter().chain(dynamic.iter().filter(|d| d.0 == k).map(|d| &d.1)) {
+                let n_static = self.insts[k].len();
+                for (ii, inst) in self.insts[k].iter().chain(dynamic.iter().filter(|d| d.0 == k).map(|d| &d.1)).enumerate() {
                     let p = [inst[0], inst[1], inst[2]]; let rad = m.radius * inst[3];
                     if pass == 0 {
                         let dist = len(sub(p, cam.eye));
                         if m.small && dist > tr.small_dist { continue; }
                         if inst[3] < 0.35 && !m.small && dist > inst[3] * 110.0 { continue; }
                         // small things between the camera and Bubble step aside so he is never hidden
-                        if rad < 2.0 && dist < seg_len && blocks_view(cam.eye, pet, p, rad) { continue; }
+                        // (the berry, the ball and Berry Rush berries are part of the game, so they always show)
+                        if !hiding && ii < n_static && rad < 2.0 && dist < seg_len && blocks_view(cam.eye, pet, p, rad) { continue; }
                     }
                     if !in_frustum(pl, p, rad) { continue; }
                     if self.scratch.len() >= self.inst_cap { break; }
@@ -415,6 +426,20 @@ impl Renderer {
             if self.parts.len() >= self.part_cap { break; }
             let col = p.col;
             self.parts.push([p.p[0], p.p[1], p.p[2], p.size, col[0], col[1], col[2], 1.0, p.kind as f32, p.spin * (p.max - p.life), p.life / p.max.max(1e-3), p.spin]);
+        }
+        // Berry Rush: a ring on the ground under each berry: it closes in as the berry falls, then shrinks away as
+        // the berry's time on the ground runs out
+        for b in &game.rush {
+            if self.parts.len() >= self.part_cap { break; }
+            let col = crate::game::berry_col(b.kind);
+            let (size, a) = if b.landed {
+                let k = 1.0 - b.ground_t / crate::game::berry_life(b.kind);
+                (0.22 + 0.2 * k.max(0.0), 0.9)
+            } else {
+                let h = sat((b.p[1] - b.ground) / 5.5);
+                (0.42 + 0.5 * h, 0.35 + 0.6 * (1.0 - h))
+            };
+            self.parts.push([b.p[0], b.ground + 0.04, b.p[2], size, col[0], col[1], col[2], a, crate::game::P_RING as f32, 0.0, 0.5, if b.landed { 1.0 } else { 0.0 }]);
         }
         let day = 1.0 - lt.night;
         for c in &game.critters {
@@ -501,9 +526,20 @@ impl Renderer {
             hips[k] = v4(hip, 0.09);
             let fw = foot_world(game, k);
             let mut fl = q_rot(qi, sub(fw, c));
-            // asleep, the feet tuck in under the body
+            // asleep, the feet tuck in under the body; in the air they come up with it instead of stretching to the ground
             let tuck = [h[0] * 1.1, -shape[1] * 0.85, h[2] * 1.05];
             fl = lerp3(fl, tuck, sleep);
+            let air = sstep(0.0, 0.08, game.hop_y);
+            let dangle = [h[0] * 1.35, -shape[1] * 0.98, h[2] * 1.3];
+            fl = lerp3(fl, dangle, air);
+            // stubby nubs never stretch: however fast he runs, a foot stays a short step from under its hip
+            let rest = [h[0] * 1.15, -shape[1] * 0.97, h[2] * 1.15];
+            let mut d = sub(fl, rest);
+            let reach = (d[0] * d[0] + d[2] * d[2]).sqrt();
+            let lim = 0.13;
+            if reach > lim { d[0] *= lim / reach; d[2] *= lim / reach; }
+            d[1] = d[1].clamp(-0.04, 0.1);
+            fl = add(rest, d);
             feet[k] = v4(fl, fr);
             for a in 0..3 { lo[a] = lo[a].min(fl[a] - fr * 1.3); hi[a] = hi[a].max(fl[a] + fr * 1.3); }
         }
@@ -511,7 +547,9 @@ impl Renderer {
         let nub = [nub_off[0], 0.0, nub_off[2]];
         // room for the smooth blends to bulge, the jiggle, and the top's lag
         let pad = 0.07 + nub[0].abs().max(nub[2].abs());
-        let lo = [lo[0] - pad, lo[1] - pad, lo[2] - pad]; let hi = [hi[0] + pad, hi[1] + pad, hi[2] + pad];
+        let lo = [lo[0] - pad, lo[1] - pad, lo[2] - pad]; let mut hi = [hi[0] + pad, hi[1] + pad, hi[2] + pad];
+        // room on top for a hat
+        if game.accessory != 0 { hi[1] += 0.26; }
         let wd = q_rot(qi, game.wob_dir);
         let c1 = hue_rgb(self.hues[0], 0.5, 0.95);
         let c2 = hue_rgb(self.hues[1], 0.62, 0.78);
@@ -522,6 +560,7 @@ impl Renderer {
             col1: v4(c1, 0.12 + 0.45 * glow), col2: v4(c2, 0.0), col3: v4(c3, 0.0),
             face: [game.blink, game.happy_eyes, sleep, game.mouth_open], face2: [game.smile, game.blush, game.look[0], game.look[1]],
             wob: v4(wd, game.surprise),
+            face3: [game.surprise, game.sad, game.eager, game.sour], face4: [game.chew, game.accessory as f32, 0.0, 0.0],
         }
     }
 }

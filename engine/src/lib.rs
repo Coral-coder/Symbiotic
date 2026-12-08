@@ -123,6 +123,10 @@ pub extern "C" fn sym_engine_destroy(engine: *mut SymEngine) {
 #[no_mangle]
 pub extern "C" fn sym_engine_resize(engine: *mut SymEngine, w: u32, h: u32) { with(engine, |e| e.resize(w, h)) }
 #[no_mangle]
+pub extern "C" fn sym_engine_set_view_size(engine: *mut SymEngine, w: f32, h: f32) {
+    with(engine, |e| if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 { e.game.view_w = w; e.game.view_h = h; })
+}
+#[no_mangle]
 pub extern "C" fn sym_engine_set_creature(engine: *mut SymEngine, h1: f32, h2: f32, h3: f32) { with(engine, |e| e.r.hues = [h1, h2, h3]) }
 #[no_mangle]
 pub extern "C" fn sym_engine_set_needs(engine: *mut SymEngine, hunger: f32, energy: f32, happiness: f32) {
@@ -150,3 +154,30 @@ pub extern "C" fn sym_engine_is_sleeping(engine: *mut SymEngine) -> i32 {
 }
 #[no_mangle]
 pub extern "C" fn sym_engine_fps(engine: *mut SymEngine) -> f32 { let mut out = 0.0; with(engine, |e| out = e.fps); out }
+#[no_mangle]
+pub extern "C" fn sym_engine_set_accessory(engine: *mut SymEngine, accessory: i32) { with(engine, |e| e.game.accessory = accessory.clamp(0, 5) as u32) }
+
+/// what a mini-game is doing, for the app's game screen (see SymPlayState in the header)
+#[repr(C)]
+pub struct SymPlayState {
+    pub game: i32, pub score: i32, pub combo: i32, pub best_combo: i32, pub caught: i32,
+    pub round: i32, pub rounds: i32, pub phase: i32, pub last_gain: i32,
+    pub time_left: f32, pub bubble_x: f32, pub bubble_y: f32, pub bubble_visible: i32,
+}
+#[no_mangle]
+pub extern "C" fn sym_engine_play_state(engine: *mut SymEngine, out: *mut SymPlayState) {
+    if out.is_null() { return; }
+    with(engine, |e| {
+        let g = &e.game;
+        let head = math::add(g.body_center(), [0.0, 0.5, 0.0]);
+        let (x, y, vis) = g.to_screen(head);
+        let time_left = match g.play { game::Play::Rush => g.play_t, game::Play::Seek => g.seek_t, game::Play::None => 0.0 };
+        let s = SymPlayState {
+            game: match g.play { game::Play::None => 0, game::Play::Rush => 1, game::Play::Seek => 2 },
+            score: g.score, combo: g.combo as i32, best_combo: g.best_combo as i32, caught: g.caught as i32,
+            round: g.seek_round as i32, rounds: game::SEEK_ROUNDS as i32, phase: g.seek_phase as i32, last_gain: g.last_gain,
+            time_left, bubble_x: x, bubble_y: y, bubble_visible: vis as i32,
+        };
+        unsafe { out.write(s) };
+    })
+}

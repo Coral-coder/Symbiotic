@@ -16,6 +16,8 @@ struct B {
   face: vec4f,      // blink, happy eyes, asleep, mouth open
   face2: vec4f,     // smile, blush, look x, look y
   wob: vec4f,       // jiggle direction (local), surprise
+  face3: vec4f,     // surprise, sad, eager, sour
+  face4: vec4f,     // chew (cheeks puffed), accessory (0 none, 1 sprout, 2 flower, 3 bow, 4 party hat, 5 crown)
 }
 @group(1) @binding(0) var<uniform> b: B;
 
@@ -59,6 +61,12 @@ fn body_sd(p: vec3f) -> f32 {
   var q = p - vec3f(b.nub.x, 0., b.nub.z) * up * up;
   q = vec3f(q.x * (1. + .05 * q.y / b.shape.y), q.y, q.z * (1. + .05 * q.y / b.shape.y));
   var d = sd_ell(q, b.shape.xyz);
+  // puffed cheeks while chewing
+  if (b.face4.x > .01) {
+    let nd = normalize(q / b.shape.xyz);
+    let ck = max(ss(.36, .0, length(nd - normalize(vec3f(.55, -.16, .8)))), ss(.36, .0, length(nd - normalize(vec3f(-.55, -.16, .8)))));
+    d -= b.face4.x * .036 * ck;
+  }
   let jig = sin(dot(p, b.wob.xyz) * 13. + b.bmax.w) * b.bmin.w;
   d -= jig * .03;
   return d;
@@ -75,7 +83,8 @@ fn legs_sd(p: vec3f) -> f32 {
   }
   return d;
 }
-fn sdf(p: vec3f) -> f32 { return smin(body_sd(p), legs_sd(p), b.shape.w); }
+fn jelly(p: vec3f) -> f32 { return smin(body_sd(p), legs_sd(p), b.shape.w); }
+fn sdf(p: vec3f) -> f32 { return min(jelly(p), acc(p).x); }
 
 fn calc_n(p: vec3f) -> vec3f {
   let e = vec2f(.0015, -.0015);
@@ -96,14 +105,18 @@ fn paint_face(lp: vec3f) -> Face {
   let d = normalize(lp - vec3f(0., .02, -.02));
   if (d.z < .3) { return f; }
   let aa = .006;
-  let blink = b.face.x; let happy = b.face.y; let asleep = b.face.z; let mopen = b.face.w;
+  let blink = b.face.x; let asleep = b.face.z; let mopen = b.face.w;
   let smile = b.face2.x; let blush = b.face2.y; let lk = b.face2.zw;
-  let open = (1. - blink) * (1. - asleep) * (1. - happy);
-  // blush: two soft rosy cheeks
+  let surprise = b.face3.x; let sad = b.face3.y; let eager = b.face3.z; let sour = b.face3.w;
+  let chew = b.face4.x;
+  let happy = max(b.face.y, chew * .85) * (1. - sour);
+  let open = (1. - blink) * (1. - asleep) * (1. - happy) * (1. - sour);
+  let ink_col = vec3f(.012, .01, .02);
+  // cheeks: rosy, or a little green when something tasted sour
   for (var s = -1.; s < 2.; s += 2.) {
     let c = feat(d, normalize(vec3f(s * .62, -.06, .78)));
-    let bl = ss(.12, .0, length(c.xy)) * blush * step(.5, c.z);
-    f.col = mix(f.col, vec3f(1., .32, .4), bl * .55); f.k = max(f.k, bl * .55);
+    let bl = ss(.12, .0, length(c.xy)) * step(.5, c.z) * max(blush, sour);
+    f.col = mix(f.col, mix(vec3f(1., .32, .4), vec3f(.45, .8, .2), sour), bl * .55); f.k = max(f.k, bl * .55);
   }
   // eyes
   for (var s = -1.; s < 2.; s += 2.) {
@@ -111,42 +124,158 @@ fn paint_face(lp: vec3f) -> Face {
     let c = feat(d, e);
     if (c.z < .8) { continue; }
     let q = c.xy;
-    // open eye: a tall glossy oval, squashed by blinks
+    let xo = q.x * s; // positive toward the outer corner
+    // open eye: a tall glossy oval, squashed by blinks; bigger when surprised or eager, rounder when surprised
+    let big = 1. + .16 * surprise + .12 * eager - .08 * sad;
     let oy = max(open, .07);
-    let de = sdisc(q - vec2f(0., (1. - oy) * -.03), vec2f(.1, .135 * oy));
+    let r = vec2f(.1 * big, mix(.135, .118, surprise) * big * oy);
+    let de = sdisc(q - vec2f(0., (1. - oy) * -.03), r);
     var ink = ss(aa, -aa, de);
+    // sad: the upper lid droops toward the outer corner
+    let lid = r.y * (1. - .3 * sad) - sad * .5 * (xo + .1) * .35;
+    ink *= mix(1., ss(aa, -aa, q.y - lid), sad);
     // happy eyes are upturned arcs, sleeping eyes are downturned arcs
     let arc_h = abs(length(q - vec2f(0., -.055)) - .085) - .017;
     ink = max(ink, ss(aa, -aa, arc_h) * step(-.04, q.y) * happy * (1. - asleep));
     let arc_s = abs(length(q - vec2f(0., .07)) - .085) - .015;
     ink = max(ink, ss(aa, -aa, arc_s) * step(q.y, .045) * asleep);
+    // sour: squeezed shut into > < chevrons pointing at each other
+    let tip = vec2f(-s * .05, 0.);
+    let chev = min(seg2(q, tip, vec2f(s * .065, .06)), seg2(q, tip, vec2f(s * .065, -.06))) - .017;
+    ink = max(ink, ss(aa, -aa, chev) * sour * (1. - asleep));
     // closed eyes from blinking draw as a short line
     let line = abs(q.y + .03) - .014;
-    ink = max(ink, ss(aa, -aa, max(line, abs(q.x) - .09)) * sat(blink * 1.3 - .3) * (1. - asleep) * (1. - happy));
-    var col = vec3f(.012, .01, .02);
-    // highlights in open eyes
-    let hl = ss(aa, -aa, length(q - vec2f(-.035 * s * .4 - .025, .055 * oy)) - .032 * oy) + ss(aa, -aa, length(q - vec2f(.03, -.045 * oy)) - .015 * oy) * .8;
-    col = mix(col, vec3f(1.2), sat(hl) * open);
+    ink = max(ink, ss(aa, -aa, max(line, abs(q.x) - .09)) * sat(blink * 1.3 - .3) * (1. - asleep) * (1. - happy) * (1. - sour));
+    var col = ink_col;
+    // highlights in open eyes, with an extra star of a sparkle when eager
+    let hl = ss(aa, -aa, length(q - vec2f(-.035 * s * .4 - .025, .055 * oy)) - .032 * oy * big) + ss(aa, -aa, length(q - vec2f(.03, -.045 * oy)) - .015 * oy) * .8;
+    let sp = q - vec2f(.035, .03 * oy);
+    let star = ss(aa, -aa, min(abs(sp.x) * 3.5 + abs(sp.y), abs(sp.y) * 3.5 + abs(sp.x)) - .035) * eager;
+    col = mix(col, vec3f(1.2), sat(hl + star) * open);
     if (ink > f.k * .99) { f.col = mix(f.col, col, ink); }
     f.k = max(f.k, ink);
     f.gloss = max(f.gloss, ink);
+    // brows: raised when surprised, tilted up in the middle when sad, knitted down when sour
+    let bw = max(max(surprise, sad), sour) * (1. - asleep);
+    if (bw > .02) {
+      let bq = q - vec2f(0., .2 + .05 * surprise - .02 * sour);
+      let tilt = (.5 * sad - .45 * sour) * -s;
+      let yl = tilt * bq.x - surprise * 4. * bq.x * bq.x;
+      let bd = max(abs(bq.y - yl) - .013, abs(bq.x) - .075);
+      let bk = ss(aa, -aa, bd) * sat(bw * 1.5);
+      f.col = mix(f.col, ink_col, bk); f.k = max(f.k, bk);
+    }
+    // a tear when really sad
+    let tk = ss(.55, .9, sad) * (1. - asleep);
+    if (tk > .01) {
+      let tq = q - vec2f(s * .085, -.13);
+      let td = length(tq / vec2f(1., 1.35)) - .024;
+      let tear = ss(aa, -aa, td) * tk;
+      f.col = mix(f.col, vec3f(.55, .8, 1.1), tear); f.k = max(f.k, tear); f.gloss = max(f.gloss, tear);
+    }
   }
-  // mouth: a little curve that smiles or frowns, or an open oval
+  // mouth: a little curve that smiles or frowns (wavy when sour, working when chewing), or an open oval
   let c = feat(d, normalize(vec3f(lk.x * .15, -.1 + lk.y * .1, 1.)));
   if (c.z > .85) {
     let q = c.xy;
-    let curve = smile * 4.5 * q.x * q.x - .012 * smile;
-    let ml = max(abs(q.y - curve) - .011, abs(q.x) - .065);
+    let tt = b.c.w;
+    let wave = sour * .014 * sin(q.x * 75.) + chew * .012 * sin(q.x * 55. + tt * 24.);
+    let curve = smile * 4.5 * q.x * q.x - .012 * smile + wave;
+    let mw = .065 * (1. - .35 * chew);
+    let ml = max(abs(q.y - curve) - .011, abs(q.x) - mw);
     var mk = ss(aa, -aa, ml) * (1. - sat(mopen * 3.));
-    let mo = sdisc(q + vec2f(0., .01), vec2f(.06, .07 * mopen + .002));
+    // open: a round "o" when surprised, a wide half-moon grin when happy, an oval otherwise
+    let grin = sat(smile * 1.4 - .2) * (1. - surprise);
+    let rx = mix(mix(.06, .085, grin), .038, surprise);
+    let ry = .07 * mopen + .002 + grin * .025 * sat(mopen * 4.);
+    var mo = sdisc(q + vec2f(0., .01 + grin * .012), vec2f(rx, ry));
+    mo = mix(mo, max(mo, q.y + .006), grin);
     let mko = ss(aa, -aa, mo) * sat(mopen * 3.);
-    let tongue = ss(aa, -aa, length(q - vec2f(0., -.045 * mopen - .01)) - .035 * mopen);
+    let tongue = ss(aa, -aa, length(q - vec2f(0., -.035 - .045 * mopen - grin * .02)) - .035 - .015 * grin) * (1. - surprise);
     let mcol = mix(vec3f(.08, .01, .03), vec3f(.75, .16, .22), tongue);
     f.col = mix(f.col, vec3f(.03, .005, .02), mk);
     f.col = mix(f.col, mcol, mko);
     f.k = max(f.k, max(mk, mko));
   }
   return f;
+}
+fn seg2(p: vec2f, a: vec2f, c: vec2f) -> f32 { let pa = p - a; let ba = c - a; let h = sat(dot(pa, ba) / dot(ba, ba)); return length(pa - ba * h); }
+
+// ---------------------------------------------------------------- hats and things on top
+// returns distance and a colour index: 0 none, 1 leaf, 2 stem, 3 petal, 4 flower centre, 5 ribbon, 6 hat, 7 stripe,
+// 8 pompom, 9 gold, 10 gem
+fn sd_ccone(p: vec3f, h: f32, r1: f32, r2: f32) -> f32 {
+  let q = vec2f(length(p.xz), p.y);
+  let k1 = vec2f(r2, h); let k2 = vec2f(r2 - r1, 2. * h);
+  let ca = vec2f(q.x - min(q.x, select(r2, r1, q.y < 0.)), abs(q.y) - h);
+  let cb = q - k1 + k2 * sat(dot(k1 - q, k2) / dot(k2, k2));
+  let sgn = select(1., -1., cb.x < 0. && ca.y < 0.);
+  return sgn * sqrt(min(dot(ca, ca), dot(cb, cb)));
+}
+fn rotz(p: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(c * p.x + s * p.y, -s * p.x + c * p.y, p.z); }
+fn rotx(p: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(p.x, c * p.y + s * p.z, -s * p.y + c * p.z); }
+fn acc(p: vec3f) -> vec2f {
+  let kind = u32(b.face4.y + .5);
+  if (kind == 0u) { return vec2f(1e3, 0.); }
+  // the top of the head, following the jelly's lag and squash
+  let top = vec3f(b.nub.x, b.shape.y * .97, b.nub.z);
+  var a = p - top;
+  var r = vec2f(1e3, 0.);
+  if (kind == 1u) { // a little sprout
+    let sway = sin(b.c.w * 2.) * .08 + b.nub.x * 2.;
+    a = rotz(a, sway) / 1.45;
+    let st = sd_leg(a, vec3f(0., -.04, 0.), vec3f(.005, .1, 0.), .013, .009) * 1.45;
+    r = vec2f(st, 2.);
+    let l1 = sd_ell(rotz(a - vec3f(.05, .11, 0.), -.5), vec3f(.055, .014, .03)) * 1.45;
+    let l2 = sd_ell(rotz(a - vec3f(-.045, .1, 0.), .55), vec3f(.05, .013, .028)) * 1.45;
+    let l = min(l1, l2);
+    if (l < r.x) { r = vec2f(l, 1.); }
+  } else if (kind == 2u) { // a daisy tucked over one eye
+    let c = rotx(rotz(a - vec3f(.14, .02, .1), -.55), .75);
+    let ang = atan2(c.z, c.x);
+    let pr = .085 + .03 * cos(ang * 6.);
+    let pet = max(length(c.xz) - pr, abs(c.y + .004 * length(c.xz) * 20.) - .012);
+    r = vec2f(pet - .004, 3.);
+    let ce = length((c - vec3f(0., .016, 0.)) / vec3f(1., .7, 1.)) * .8 - .03;
+    if (ce < r.x) { r = vec2f(ce, 4.); }
+  } else if (kind == 3u) { // a bow
+    let c = rotz(a - vec3f(.1, .0, .06), -.45);
+    let ax = vec3f(abs(c.x), c.y, c.z);
+    let loop_ = sd_ell(rotz(ax - vec3f(.075, .01, 0.), .35), vec3f(.075, .05, .032));
+    let knot = length(c) - .032;
+    r = vec2f(smin(loop_, knot, .01), 5.);
+  } else if (kind == 4u) { // a party hat with a pompom
+    let c = rotz(a - vec3f(.02, .07, 0.), -.18);
+    let cone = sd_ccone(c, .1, .085, .006);
+    r = vec2f(cone, select(6., 7., fract(c.y * 16. + .3) < .5));
+    let pom = length(c - vec3f(0., .12, 0.)) - .03;
+    if (pom < r.x) { r = vec2f(pom, 8.); }
+  } else { // a little golden crown
+    let c = a - vec3f(0., .015, 0.);
+    let ang = atan2(c.z, c.x);
+    let tri = abs(fract(ang * 5. / 6.2831853) - .5) * 2.;
+    let topy = .02 + .05 * pow(1. - tri, 1.6);
+    let band = max(abs(length(c.xz) - .085) - .011, max(-c.y - .03, c.y - topy));
+    r = vec2f(band, 9.);
+    let gem = length(c - vec3f(0., .0, .097)) - .018;
+    if (gem < r.x) { r = vec2f(gem, 10.); }
+  }
+  return r;
+}
+fn acc_col(id: f32, lp: vec3f) -> vec3f {
+  let k = u32(id + .5);
+  switch (k) {
+    case 1u: { return vec3f(.2, .55, .12); }
+    case 2u: { return vec3f(.32, .5, .14); }
+    case 3u: { return vec3f(1., .72, .85); }
+    case 4u: { return vec3f(1., .75, .1); }
+    case 5u: { return vec3f(.95, .2, .35); }
+    case 6u: { return b.col3.rgb; }
+    case 7u: { return vec3f(1., .96, .9); }
+    case 8u: { return vec3f(1., .92, .6); }
+    case 9u: { return vec3f(1., .72, .2); }
+    default: { return vec3f(.9, .08, .25); }
+  }
 }
 
 struct FO { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 }
@@ -180,8 +309,12 @@ struct FO { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 }
   let legk = ss(-.015, .05, db - dl);
   var alb = mix(b.col2.rgb, b.col1.rgb, ss(-b.shape.y * .9, b.shape.y * .8, lp.y));
   alb = mix(alb, b.col3.rgb, legk * .55);
-  let face = paint_face(lp);
+  var face = paint_face(lp);
   alb = mix(alb, face.col, face.k);
+  // a hat or flower: its own colour, no jelly glow through it
+  let ac = acc(lp);
+  let on_acc = ac.x < jelly(lp);
+  if (on_acc) { alb = acc_col(ac.y, lp); face.k = 1.; face.gloss = select(.3, 1.5, ac.y > 8.5); }
 
   // light
   let l = g.sun.xyz;

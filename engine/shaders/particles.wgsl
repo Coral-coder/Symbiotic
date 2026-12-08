@@ -18,7 +18,10 @@ struct VO {
   let r2 = right * ca + up * sa; let u2 = up * ca - right * sa;
   var size = i.p.w;
   var wp = i.p.xyz;
-  if (kind == 5u) {
+  if (kind == 7u) {
+    // ring: lies flat on the ground
+    wp += (vec3f(1., 0., 0.) * uv.x + vec3f(0., 0., 1.) * uv.y) * size;
+  } else if (kind == 5u) {
     // butterfly: two wings that flap, oriented to its flight
     let flap = abs(sin(g.cam.w * 14. + i.k.w * 6.));
     wp += (r2 * uv.x * (.25 + .75 * flap) + u2 * uv.y) * size;
@@ -89,6 +92,20 @@ fn seg(p: vec2f, a: vec2f, b: vec2f) -> f32 { let pa = p - a; let ba = b - a; le
       let body = ss(.03, -.03, bd);
       col = mix(col, vec3f(.05), body); a = max(a, body);
       col *= i.light;
+    }
+    case 7u: { // ground ring: a bright edge and a soft fill, pulsing once the berry has landed
+      let r = length(p);
+      let pulse = select(1., .75 + .25 * sin(g.cam.w * 10.), i.k.w > .5);
+      a = (ss(.13, .04, abs(r - .82)) * .9 + ss(.85, .2, r) * .22) * pulse;
+      col = col * 1.1 + .1;
+      glow = ss(.2, .0, abs(r - .82)) * .25;
+    }
+    case 8u: { // music note
+      var d = length((p - vec2f(-.22, -.5)) / vec2f(1.25, 1.)) - .26;
+      d = min(d, max(abs(p.x - .08) - .07, abs(p.y - .1) - .62));
+      d = min(d, seg(p, vec2f(.08, .7), vec2f(.45, .35)) - .07);
+      a = ss(.05, -.05, d);
+      col *= i.light * .5 + .6;
     }
     default: { // petal
       let d = length(p / vec2f(.55, 1.)) - 1.;

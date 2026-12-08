@@ -21,7 +21,7 @@ pub fn mesh_defs() -> Vec<MeshDef> {
     add(Mk::Mushroom(true), 1, false); add(Mk::Mushroom(false), 1, false);
     add(Mk::Reeds, 2, false); add(Mk::Lily(false), 1, false); add(Mk::Lily(true), 1, false);
     add(Mk::Log, 1, true); add(Mk::Fern, 2, false); add(Mk::Nest, 1, true);
-    add(Mk::Berry, 1, false); add(Mk::Ball, 1, false);
+    add(Mk::Berry, 3, false); add(Mk::Ball, 1, false);
     v
 }
 pub fn mesh_index(kind: Mk, variant: u32) -> usize {
@@ -43,6 +43,8 @@ pub struct World {
     pub insts: Vec<Vec<Inst>>,
     /// berry bushes Bubble can pick from
     pub berry_bushes: Vec<V3>,
+    /// things big enough for Bubble to hide behind: (x, z, radius)
+    pub hides: Vec<[f32; 3]>,
     /// flower patches (centre, radius) for butterflies
     pub patches: Vec<(V3, f32)>,
 }
@@ -120,7 +122,7 @@ impl World {
             h[k] = src[k] * 0.5 + (src[k - 1] + src[k + 1] + src[k - N] + src[k + N]) * 0.125;
         } }
 
-        let mut w = World { seed, h, grass: vec![0.0; N * N], pond_c, pond_r, pond_level, nest: [0.0; 3], spawn: [0.0; 3], obstacles: vec![], insts: mesh_defs().iter().map(|_| vec![]).collect(), berry_bushes: vec![], patches: vec![] };
+        let mut w = World { seed, h, grass: vec![0.0; N * N], pond_c, pond_r, pond_level, nest: [0.0; 3], spawn: [0.0; 3], obstacles: vec![], insts: mesh_defs().iter().map(|_| vec![]).collect(), berry_bushes: vec![], hides: vec![], patches: vec![] };
         w.nest = [nest_xz[0], w.height(nest_xz[0], nest_xz[1]), nest_xz[1]];
         let sp = [nest_xz[0] + (pond_c[0] - nest_xz[0]) * 0.3, nest_xz[1] + (pond_c[1] - nest_xz[1]) * 0.3];
         w.spawn = [sp[0], w.height(sp[0], sp[1]), sp[1]];
@@ -263,6 +265,7 @@ impl World {
             else { self.push(Mk::Rock, rng.i(3) as u32, Inst { p: [x, h - 0.15 * sc, z], s: sc, q, tint: [1.0; 3], ph: 0.0 }); }
             taken.push((x, z, sc * 1.1));
             if h > SEA { self.obstacles.push([x, z, sc * 0.95]); }
+            if h > SEA + 0.3 && !flat && sc > 0.75 { self.hides.push([x, z, sc * 0.95]); }
         }
         // a few pebble clusters around the pond
         for _ in 0..10 {
@@ -292,7 +295,7 @@ impl World {
             } else {
                 self.push(Mk::Bush, rng.i(2) as u32, Inst { p: [x, h - 0.05, z], s: sc, q: q_yaw(rng.r(0.0, TAU)), tint: [rng.r(0.85, 1.15), rng.r(0.9, 1.1), 1.0], ph: rng.f() });
             }
-            taken.push((x, z, 0.7 * sc)); self.obstacles.push([x, z, 0.75 * sc]);
+            taken.push((x, z, 0.7 * sc)); self.obstacles.push([x, z, 0.75 * sc]); self.hides.push([x, z, 0.75 * sc]);
             placed += 1;
         }
 
