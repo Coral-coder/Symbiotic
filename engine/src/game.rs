@@ -12,10 +12,10 @@ pub const EV_POKED: u32 = 32;
 pub const EV_SPLASH: u32 = 64;
 
 /// leg hips in the body frame (x right, y up, z forward), relative to the body centre
-pub const HIPS: [V3; 4] = [[-0.2, -0.2, 0.17], [0.2, -0.2, 0.17], [-0.2, -0.2, -0.17], [0.2, -0.2, -0.17]];
+pub const HIPS: [V3; 4] = [[-0.19, -0.16, 0.16], [0.19, -0.16, 0.16], [-0.19, -0.16, -0.16], [0.19, -0.16, -0.16]];
 /// trot pairs: front-left with back-right, front-right with back-left
 const PAIR: [usize; 4] = [0, 1, 1, 0];
-pub const STAND: f32 = 0.46;
+pub const STAND: f32 = 0.33;
 
 #[derive(Clone, Copy, Default)]
 pub struct Foot { pub pos: V3, pub from: V3, pub to: V3, pub t: f32, pub swing: bool, pub dur: f32 }
@@ -119,8 +119,9 @@ impl Game {
     /// where a foot wants to stand: under its hip, splayed a little, led by the velocity
     fn ideal_foot(&self, w: &World, k: usize, lead: f32) -> V3 {
         let hp = HIPS[k];
-        let splay = 1.25;
-        let off = add(mul(self.right(), hp[0] * splay), mul(self.fwd(), hp[2] * 1.05));
+        // feet sit right at the rim of the blob so only their tips peek out
+        let splay = 1.45;
+        let off = add(mul(self.right(), hp[0] * splay), mul(self.fwd(), hp[2] * 1.35));
         let mut p = add(add(self.pos, off), mul(self.vel, lead));
         p[1] = w.height(p[0], p[2]).max(w.water_at(p[0], p[2]).unwrap_or(-99.0));
         p
@@ -467,7 +468,7 @@ impl Game {
             if f.swing {
                 f.t = (f.t + dt / f.dur).min(1.0);
                 let s = f.t * f.t * (3.0 - 2.0 * f.t);
-                let lift = (f.t * PI).sin() * (0.08 + 0.05 * self.speed.min(2.0));
+                let lift = (f.t * PI).sin() * (0.05 + 0.03 * self.speed.min(2.0));
                 let mut p = lerp3(f.from, f.to, s);
                 p[1] += lift;
                 f.pos = p;
@@ -495,8 +496,8 @@ impl Game {
         let mut rest = 1.0;
         let mut stand = STAND;
         match self.mode {
-            Mode::Sleep => { rest = 0.72; stand = 0.3; }
-            Mode::Eat => { let k = 1.7 - self.mode_t; let dip = (k * 3.6).sin().max(0.0); rest = 1.0 - 0.12 * dip; stand = STAND - 0.1 * dip; }
+            Mode::Sleep => { rest = 0.72; stand = 0.24; }
+            Mode::Eat => { let k = 1.7 - self.mode_t; let dip = (k * 3.6).sin().max(0.0); rest = 1.0 - 0.12 * dip; stand = STAND - 0.05 * dip; }
             Mode::Wake => { rest = 1.0 + 0.18 * (self.mode_t * 2.2).sin().max(0.0); }
             _ => {}
         }
