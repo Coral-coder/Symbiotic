@@ -1,6 +1,7 @@
 //! Symbiotic's engine: the code-generated meadow island and Bubble, drawn with wgpu (Metal on iPhone).
 //! The C functions at the bottom are what the Swift app calls (see include/symbiotic_engine.h).
 pub mod game;
+pub use game::{FOOT_DOWN, FOOT_UP};
 pub mod math;
 pub mod meshes;
 pub mod renderer;

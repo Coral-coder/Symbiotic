@@ -38,6 +38,9 @@ pub const HIPS: [V3; 4] = [[-0.19, -0.16, 0.16], [0.19, -0.16, 0.16], [-0.19, -0
 /// trot pairs: front-left with back-right, front-right with back-left
 const PAIR: [usize; 4] = [0, 1, 1, 0];
 pub const STAND: f32 = 0.317;
+/// how far a drawn foot may sit below / above its rest spot under the body; nubs never stretch further
+pub const FOOT_DOWN: f32 = -0.075;
+pub const FOOT_UP: f32 = 0.12;
 
 #[derive(Clone, Copy, Default)]
 pub struct Foot { pub pos: V3, pub from: V3, pub to: V3, pub t: f32, pub swing: bool, pub dur: f32 }
@@ -73,6 +76,9 @@ pub struct Game {
     pub mode: Mode, mode_t: f32, target: V3, has_target: bool,
     pub sq: f32, sq_v: f32,
     pub lean: [f32; 2], lean_v: [f32; 2],
+    /// a little of the hill's slope, so on a hillside he stands like something standing on a hill
+    pub slope_tilt: [f32; 2],
+    pub lift: f32,
     pub nub: V3, nub_v: V3, prev_vel: V3,
     pub wob: f32, pub wob_ph: f32, pub wob_dir: V3,
     pub body_h: f32, body_hv: f32,
@@ -113,7 +119,7 @@ impl Game {
         let mut g = Game {
             t: 0.0, rng: CRng::new(rng), pos, yaw, vel: [0.0; 3], speed: 0.0, feet: [Foot::default(); 4], last_pair: 0,
             mode: Mode::Idle, mode_t: 1.5, target: pos, has_target: false,
-            sq: 1.0, sq_v: 0.0, lean: [0.0; 2], lean_v: [0.0; 2], nub: [0.0; 3], nub_v: [0.0; 3], prev_vel: [0.0; 3], wob: 0.0, wob_ph: 0.0, wob_dir: [0.0, 1.0, 0.0],
+            sq: 1.0, sq_v: 0.0, lean: [0.0; 2], lean_v: [0.0; 2], slope_tilt: [0.0; 2], lift: 0.0, nub: [0.0; 3], nub_v: [0.0; 3], prev_vel: [0.0; 3], wob: 0.0, wob_ph: 0.0, wob_dir: [0.0, 1.0, 0.0],
             body_h: STAND, body_hv: 0.0, hop_y: 0.0, hop_v: 0.0,
             blink: 0.0, next_blink: 2.0, look: [0.0; 2], look_target: [0.0; 3],
             happy_eyes: 0.0, mouth_open: 0.0, smile: 0.6, blush: 0.0, sleep_k: 0.0, surprise: 0.0,
@@ -147,7 +153,10 @@ impl Game {
         g
     }
 
-    fn body_q(&self) -> Q { q_mul(q_yaw(self.yaw), q_mul(q_axis([1.0, 0.0, 0.0], self.lean[1]), q_axis([0.0, 0.0, 1.0], -self.lean[0]))) }
+    fn body_q(&self) -> Q {
+        let (lx, lz) = (self.lean[0] + self.slope_tilt[0], self.lean[1] + self.slope_tilt[1]);
+        q_mul(q_yaw(self.yaw), q_mul(q_axis([1.0, 0.0, 0.0], lz), q_axis([0.0, 0.0, 1.0], -lx)))
+    }
     pub fn fwd(&self) -> V3 { [self.yaw.sin(), 0.0, self.yaw.cos()] }
     pub fn right(&self) -> V3 { [self.yaw.cos(), 0.0, -self.yaw.sin()] }
     pub fn body_center(&self) -> V3 { add(self.pos, [0.0, self.body_h + self.hop_y, 0.0]) }
@@ -158,8 +167,12 @@ impl Game {
         let splay = 1.45;
         let off = add(mul(self.right(), hp[0] * splay), mul(self.fwd(), hp[2] * 1.35));
         let mut p = add(add(self.pos, off), mul(self.vel, lead));
-        p[1] = w.height(p[0], p[2]).max(w.water_at(p[0], p[2]).unwrap_or(-99.0));
+        p[1] = w.floor(p[0], p[2]).max(w.water_at(p[0], p[2]).unwrap_or(-99.0));
         p
+    }
+    /// plant all four feet under him at once (after he is moved)
+    pub fn reset_feet(&mut self, w: &World) {
+        for k in 0..4 { let f = self.ideal_foot(w, k, 0.0); self.feet[k] = Foot { pos: f, from: f, to: f, t: 1.0, swing: false, dur: 0.2 }; }
     }
 
     pub fn set_mode(&mut self, m: Mode, t: f32) { self.mode = m; self.mode_t = t; }
@@ -609,7 +622,7 @@ impl Game {
             }
             Mode::ToBed => {
                 self.target = w.nest; self.has_target = true; self.look_target = add(w.nest, [0.0, 0.3, 0.0]);
-                if len2(w.nest[0] - self.pos[0], w.nest[2] - self.pos[2]) < 0.3 {
+                if len2(w.nest[0] - self.pos[0], w.nest[2] - self.pos[2]) < 0.15 {
                     self.has_target = false; self.set_mode(Mode::Sleep, 0.0); self.events |= EV_SLEPT; self.sq_v -= 2.0;
                 }
                 if self.mode_t <= 0.0 {
@@ -771,12 +784,48 @@ impl Game {
         self.sq_v += ((rest - self.sq) * kk - self.sq_v * dd) * dt;
         self.sq += self.sq_v * dt; self.sq = clamp(self.sq, 0.55, 1.5);
         // body height over the feet: the average of the planted feet, so slopes and steps carry the body
-        let ground = self.feet.iter().map(|f| f.pos[1]).sum::<f32>() / 4.0;
-        let ground = mix(ground, w.height(self.pos[0], self.pos[2]), 0.5);
+        // the planted feet carry him; lean toward the lowest one so on a slope every nub still reaches the ground
+        // (the uphill ones tuck up into the jelly) and he stays upright instead of hanging his downhill feet in the air
+        let planted: Vec<f32> = self.feet.iter().filter(|f| !f.swing).map(|f| f.pos[1]).collect();
+        let under = w.floor(self.pos[0], self.pos[2]);
+        let ground = if planted.is_empty() { under } else {
+            let avg = planted.iter().sum::<f32>() / planted.len() as f32;
+            let lo = planted.iter().cloned().fold(f32::MAX, f32::min);
+            mix(mix(avg, lo, 0.65), under, 0.3)
+        };
+        // never sink into the nest under the body (its rim, its bed): only what stands on the ground, since the
+        // jelly may settle a little into a hillside
+        let mut solid = under;
+        for (dx, dz) in [(0.22, 0.0), (-0.22, 0.0), (0.0, 0.22), (0.0, -0.22)] {
+            let (x, z) = (self.pos[0] + dx, self.pos[2] + dz);
+            if w.floor(x, z) > w.height(x, z) + 1e-3 { solid = solid.max(w.floor(x, z)); }
+        }
+        let ground = ground.max(solid - 0.03).max(under - 0.03);
+        // lean with the hill by half its slope (body frame), eased
+        let n = w.normal(self.pos[0], self.pos[2]);
+        let want = [dot(n, self.right()).clamp(-0.5, 0.5).asin() * 0.4, dot(n, self.fwd()).clamp(-0.5, 0.5).asin() * 0.4];
+        let want = if self.mode == Mode::Sleep { [0.0; 2] } else { want };
+        for i in 0..2 { self.slope_tilt[i] += (want[i].clamp(-0.1, 0.1) - self.slope_tilt[i]) * damp(6.0, dt); }
         let bob = if self.speed > 0.05 { (self.t * 12.0 * self.speed.min(2.0)).sin().abs() * 0.025 * self.speed.min(1.5) } else { 0.0 };
         let target_h = (ground - self.pos[1]) + stand * (0.5 + 0.5 * self.sq) + bob;
         self.body_hv += ((target_h - self.body_h) * 120.0 - self.body_hv * 14.0) * dt;
         self.body_h += self.body_hv * dt;
+        // hard floor for the nest: the round underside of the body rides over the rim and the bed, never through
+        let sy = 0.31 * self.sq;
+        let mut min_h = f32::MIN;
+        for r in [0.0f32, 0.12, 0.22, 0.3] {
+            let prof = sy * (1.0 - (r / 0.38) * (r / 0.38)).max(0.0).sqrt() - 0.015;
+            for a in 0..if r == 0.0 { 1 } else { 8 } {
+                let ang = a as f32 * PI / 4.0;
+                let (x, z) = (self.pos[0] + ang.cos() * r, self.pos[2] + ang.sin() * r);
+                let (f, g) = (w.floor(x, z), w.height(x, z));
+                if f > g + 1e-3 { min_h = min_h.max(f + prof - self.pos[1]); }
+            }
+        }
+        let lifted = (min_h - target_h).max(0.0);
+        if self.body_h < min_h { self.body_h = min_h; self.body_hv = self.body_hv.max(0.0); }
+        // how far the nest is holding him up off his feet: the renderer lets the nubs hang instead of reaching down
+        self.lift = (self.lift * (-dt * 8.0).exp()).max(lifted.min(0.2));
         // hop
         if self.hop_v > 0.0 || self.hop_y > 0.0 {
             self.hop_v -= 14.0 * dt; self.hop_y += self.hop_v * dt;
@@ -786,7 +835,7 @@ impl Game {
         for i in 0..2 {
             self.lean_v[i] += (-self.lean[i] * 60.0 - self.lean_v[i] * 7.0) * dt;
             self.lean[i] += self.lean_v[i] * dt;
-            self.lean[i] = clamp(self.lean[i], -0.35, 0.35);
+            self.lean[i] = clamp(self.lean[i], -0.12, 0.12);
         }
         // the top nub (world-space offset) lags behind the body's motion like jelly: it is pushed opposite to the
         // body's acceleration, including the vertical bounce, then springs back

@@ -44,6 +44,71 @@ fn main() {
     e.game.hour = 13.0;
     run(&mut e, 2.0);
     if want("day") { shot(&mut e, "day"); }
+    if want("nest") {
+        e.game.hour = 13.0; e.game.cam_dist = 3.2; e.game.cam_pitch = 0.45;
+        let n = e.world.nest;
+        // start 1.8 m out and walk him to bed, checking he never dips into the nest
+        e.game.pos = [n[0] + 1.8, e.world.height(n[0] + 1.8, n[2]), n[2]];
+        let w = &e.world as *const _; e.game.reset_feet(unsafe { &*w });
+        e.game.energy = 0.05;
+        e.game.set_mode(symbiotic_engine::game::Mode::ToBed, 30.0);
+        let mut worst = 0.0f32; let mut shots = 0;
+        for i in 0..600 {
+            run(&mut e, 1.0 / 60.0);
+            let g = &e.game; let (c, _) = g.body_frame(); let bottom = c[1] - 0.31 * g.sq;
+            let mut pen = 0.0f32;
+            for r in [0.0f32, 0.1, 0.2, 0.28] { for a in 0..12 {
+                let ang = a as f32 * 0.5236; let (x, z) = (c[0] + ang.cos() * r, c[2] + ang.sin() * r);
+                let under = bottom + 0.31 * g.sq * (1.0 - (1.0 - (r / 0.36) * (r / 0.36)).max(0.0).sqrt());
+                if e.world.floor(x, z) > e.world.height(x, z) + 1e-3 { pen = pen.max(e.world.floor(x, z) - under); }
+            } }
+            let d = (c[0] - n[0]).hypot(c[2] - n[2]);
+            if pen > worst { worst = pen; }
+            if (i % 30 == 0) && d < 1.3 { println!("i{i} d {:.2} pen {:+.3} mode {:?}", d, pen, g.mode); }
+            if d < 1.05 && d > 0.6 && shots == 0 { shot(&mut e, "nest_rim"); shots = 1; }
+        }
+        println!("worst nest penetration {:.3}", worst);
+        shot(&mut e, "nest_bed");
+    }
+    if want("ground") {
+        e.game.energy = 0.1; e.game.cam_dist = 3.0; e.game.cam_pitch = 0.5;
+        // find a sloped walkable spot near the start and put him there
+        let (sx, sz) = (e.game.pos[0], e.game.pos[2]);
+        let mut best = (sx, sz, 0.0f32);
+        for a in 0..64 { for r in 1..20 {
+            let ang = a as f32 * 0.098; let rr = r as f32 * 0.6;
+            let (x, z) = (sx + ang.cos() * rr, sz + ang.sin() * rr);
+            if !e.world.walkable(x, z) { continue; }
+            let sl = 1.0 - e.world.normal(x, z)[1];
+            if sl > best.2 && sl < 0.08 { best = (x, z, sl); }
+        } }
+        println!("slope spot {:.1},{:.1} slope {:.3}", best.0, best.1, best.2);
+        if std::env::var("SLOPE").is_ok() { e.game.pos = [best.0, e.world.height(best.0, best.1), best.1]; let w = &e.world as *const _; e.game.reset_feet(unsafe { &*w }); }
+        for i in 0..40 {
+            run(&mut e, 0.25);
+            let g = &e.game; let (c, _) = g.body_frame();
+            let gh = e.world.height(g.pos[0], g.pos[2]);
+            let feet: Vec<String> = g.feet.iter().map(|f| format!("{:+.3}", f.pos[1] - e.world.height(f.pos[0], f.pos[2]))).collect();
+            let shape_y = 0.31 * g.sq;
+            let (_, q) = g.body_frame(); let qi = [-q[0], -q[1], -q[2], q[3]];
+            let fy: Vec<String> = (0..4).map(|k| {
+                use symbiotic_engine::math::*;
+                let h = symbiotic_engine::game::HIPS[k]; let sxz = 1.0 / g.sq.max(0.3).sqrt();
+                let f = add(g.feet[k].pos, [0.0, 0.042, 0.0]);
+                let mut fl = q_rot(qi, sub(f, c));
+                let rest = [h[0] * 1.15, -shape_y * 0.97, h[2] * 1.15]; let _ = sxz;
+                let mut d = sub(fl, rest); let reach = (d[0] * d[0] + d[2] * d[2]).sqrt();
+                if reach > 0.13 { d[0] *= 0.13 / reach; d[2] *= 0.13 / reach; }
+                d[1] = d[1].clamp(symbiotic_engine::FOOT_DOWN, symbiotic_engine::FOOT_UP);
+                fl = add(rest, d);
+                let wpos = add(c, q_rot(q, fl));
+                format!("{:+.3}", wpos[1] - 0.058 - e.world.floor(wpos[0], wpos[2]) + 0.016) }).collect();
+            let tilt = g.slope_tilt;
+            println!("t{:>2} spd {:.2} lean {:+.3} {:+.3} sq {:.2} centre-ground {:+.3} foot-ground [{}] render-gap [{}] slope {:.2} tilt {:+.2} {:+.2}",
+                i, g.speed, g.lean[0], g.lean[1], g.sq, c[1] - gh, feet.join(" "), fy.join(" "), 1.0 - e.world.normal(g.pos[0], g.pos[2])[1], tilt[0], tilt[1]);
+            if i % 10 == 9 { shot(&mut e, &format!("ground{i}")); }
+        }
+    }
     if want("close") {
         e.game.cam_dist = 3.4; e.game.cam_pitch = 0.22; run(&mut e, 0.5);
         shot(&mut e, "close");

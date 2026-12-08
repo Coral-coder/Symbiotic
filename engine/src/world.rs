@@ -156,6 +156,21 @@ impl World {
         let (i, j) = (gx.floor() as i32, gz.floor() as i32); let (u, v) = (gx - i as f32, gz - j as f32);
         mix(mix(self.h_at(i, j), self.h_at(i + 1, j), u), mix(self.h_at(i, j + 1), self.h_at(i + 1, j + 1), u), v)
     }
+    /// what Bubble stands on: the ground, plus his nest (the moss bed inside and the twig rim around it), so he
+    /// climbs over the rim and settles on the bed instead of passing through it
+    pub fn floor(&self, x: f32, z: f32) -> f32 {
+        let g = self.height(x, z);
+        let d = len2(x - self.nest[0], z - self.nest[2]);
+        if d > 1.1 { return g; }
+        // the nest mesh sits 0.05 below the ground it was placed on: bed 0.1 at the middle to 0.16 at r 0.72,
+        // rim a tube of radius 0.24 (flattened to 0.75) around r 0.78 with its centre 0.16 up
+        let base = self.nest[1] - 0.05;
+        let bed = base + 0.1 + 0.06 * (d / 0.72).min(1.0);
+        let k = ((d - 0.78) / 0.24).abs();
+        let rim = if k < 1.0 { base + 0.16 + 0.18 * (1.0 - k * k).sqrt() } else { -99.0 };
+        let top = if d < 0.72 { bed.max(rim) } else { rim };
+        g.max(top)
+    }
     pub fn grass_at(&self, x: f32, z: f32) -> f32 {
         let i = to_grid(x).round() as i32; let j = to_grid(z).round() as i32;
         if i < 0 || j < 0 || i >= N as i32 || j >= N as i32 { return 0.0; }

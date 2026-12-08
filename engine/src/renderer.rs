@@ -354,7 +354,7 @@ impl Renderer {
         let (bc, bq) = game.body_frame();
         let mut sph = [[0.0f32; 4]; 8];
         sph[0] = v4(bc, 0.34);
-        let air = sstep(0.0, 0.08, game.hop_y);
+        let air = sstep(0.0, 0.08, game.hop_y.max(game.lift));
         for k in 0..4 { let f = foot_world(game, k); sph[1 + k] = v4(f, 0.058 * (1.0 - air)); }
         if let Some((p, _, _, _)) = game.ball { sph[5] = v4(p, 0.17); }
         if let Some((p, _, _)) = game.berry { sph[6] = v4(add(p, [0.0, 0.1, 0.0]), 0.1); }
@@ -529,7 +529,7 @@ impl Renderer {
             // asleep, the feet tuck in under the body; in the air they come up with it instead of stretching to the ground
             let tuck = [h[0] * 1.1, -shape[1] * 0.85, h[2] * 1.05];
             fl = lerp3(fl, tuck, sleep);
-            let air = sstep(0.0, 0.08, game.hop_y);
+            let air = sstep(0.0, 0.08, game.hop_y.max(game.lift));
             let dangle = [h[0] * 1.35, -shape[1] * 0.98, h[2] * 1.3];
             fl = lerp3(fl, dangle, air);
             // stubby nubs never stretch: however fast he runs, a foot stays a short step from under its hip
@@ -538,7 +538,7 @@ impl Renderer {
             let reach = (d[0] * d[0] + d[2] * d[2]).sqrt();
             let lim = 0.13;
             if reach > lim { d[0] *= lim / reach; d[2] *= lim / reach; }
-            d[1] = d[1].clamp(-0.04, 0.1);
+            d[1] = d[1].clamp(crate::game::FOOT_DOWN, crate::game::FOOT_UP);
             fl = add(rest, d);
             feet[k] = v4(fl, fr);
             for a in 0..3 { lo[a] = lo[a].min(fl[a] - fr * 1.3); hi[a] = hi[a].max(fl[a] + fr * 1.3); }
