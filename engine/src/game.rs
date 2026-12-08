@@ -1,0 +1,699 @@
+//! Bubble's life on the island: walking with planted feet, jelly springs, moods and expressions, the berry, the
+//! ball, sleeping in the nest, petting and pokes; plus the orbit camera, touches, ripples and ambient critters.
+use crate::math::*;
+use crate::world::World;
+
+pub const EV_ATE: u32 = 1;
+pub const EV_PETTED: u32 = 2;
+pub const EV_PLAYED: u32 = 4;
+pub const EV_SLEPT: u32 = 8;
+pub const EV_WOKE: u32 = 16;
+pub const EV_POKED: u32 = 32;
+pub const EV_SPLASH: u32 = 64;
+
+/// leg hips in the body frame (x right, y up, z forward), relative to the body centre
+pub const HIPS: [V3; 4] = [[-0.2, -0.2, 0.17], [0.2, -0.2, 0.17], [-0.2, -0.2, -0.17], [0.2, -0.2, -0.17]];
+/// trot pairs: front-left with back-right, front-right with back-left
+const PAIR: [usize; 4] = [0, 1, 1, 0];
+pub const STAND: f32 = 0.46;
+
+#[derive(Clone, Copy, Default)]
+pub struct Foot { pub pos: V3, pub from: V3, pub to: V3, pub t: f32, pub swing: bool, pub dur: f32 }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode { Idle, Wander, GoTo, Food, Eat, Ball, ToBed, Sleep, Wake, Hop }
+
+#[derive(Clone, Copy)]
+pub struct Particle { pub p: V3, pub v: V3, pub life: f32, pub max: f32, pub size: f32, pub kind: u32, pub col: V3, pub spin: f32 }
+pub const P_HEART: u32 = 0;
+pub const P_Z: u32 = 1;
+pub const P_DROP: u32 = 2;
+pub const P_SPARK: u32 = 3;
+pub const P_FIREFLY: u32 = 4;
+pub const P_BUTTERFLY: u32 = 5;
+pub const P_PETAL: u32 = 6;
+
+pub struct Critter { pub p: V3, pub v: V3, pub home: V3, pub col: V3, pub phase: f32, pub kind: u32 }
+
+pub struct Cam { pub eye: V3, pub at: V3, pub fov: f32, pub aspect: f32, pub view: M4, pub proj: M4, pub vp: M4 }
+
+struct Touch { id: i64, x: f32, y: f32, t: f32, moved: f32, on_bubble: bool }
+
+pub struct Game {
+    pub t: f32,
+    rng: CRng,
+    // Bubble
+    pub pos: V3, pub yaw: f32, pub vel: V3, pub speed: f32,
+    pub feet: [Foot; 4],
+    last_pair: usize,
+    pub mode: Mode, mode_t: f32, target: V3, has_target: bool,
+    pub sq: f32, sq_v: f32,
+    pub lean: [f32; 2], lean_v: [f32; 2],
+    pub nub: V3, nub_v: V3, prev_vel: V3,
+    pub wob: f32, pub wob_ph: f32, pub wob_dir: V3,
+    pub body_h: f32, body_hv: f32,
+    pub hop_y: f32, hop_v: f32,
+    pub blink: f32, next_blink: f32,
+    pub look: [f32; 2], look_target: V3,
+    pub happy_eyes: f32, pub mouth_open: f32, pub smile: f32, pub blush: f32, pub sleep_k: f32, pub surprise: f32,
+    pet_t: f32, pet_cool: f32, pet_hand: Option<V3>,
+    // things
+    pub berry: Option<(V3, V3, f32)>,
+    pub ball: Option<(V3, V3, Q, f32)>, kicks: u32,
+    pub particles: Vec<Particle>,
+    pub critters: Vec<Critter>,
+    pub ripples: Vec<(f32, f32, f32, f32)>,
+    pub tap_mark: Option<(V3, f32)>,
+    // needs and clock
+    pub hunger: f32, pub energy: f32, pub happiness: f32,
+    pub hour: f32,
+    pub events: u32,
+    // camera
+    pub cam_yaw: f32, pub cam_pitch: f32, pub cam_dist: f32, pub focus: V3, cam_idle: f32,
+    touch: Option<Touch>,
+    pub view_w: f32, pub view_h: f32,
+    pub cam: Cam,
+}
+
+impl Game {
+    pub fn new(w: &World, aspect: f32) -> Game {
+        let mut rng = Rng::new(w.seed as u64 ^ 0xB0BB1E);
+        let pos = w.spawn;
+        let yaw = rng.r(0.0, TAU);
+        let mut g = Game {
+            t: 0.0, rng: CRng::new(rng), pos, yaw, vel: [0.0; 3], speed: 0.0, feet: [Foot::default(); 4], last_pair: 0,
+            mode: Mode::Idle, mode_t: 1.5, target: pos, has_target: false,
+            sq: 1.0, sq_v: 0.0, lean: [0.0; 2], lean_v: [0.0; 2], nub: [0.0; 3], nub_v: [0.0; 3], prev_vel: [0.0; 3], wob: 0.0, wob_ph: 0.0, wob_dir: [0.0, 1.0, 0.0],
+            body_h: STAND, body_hv: 0.0, hop_y: 0.0, hop_v: 0.0,
+            blink: 0.0, next_blink: 2.0, look: [0.0; 2], look_target: [0.0; 3],
+            happy_eyes: 0.0, mouth_open: 0.0, smile: 0.6, blush: 0.0, sleep_k: 0.0, surprise: 0.0,
+            pet_t: 0.0, pet_cool: 0.0, pet_hand: None,
+            berry: None, ball: None, kicks: 0, particles: vec![], critters: vec![], ripples: vec![], tap_mark: None,
+            hunger: 0.8, energy: 0.8, happiness: 0.8, hour: 13.0, events: 0,
+            cam_yaw: yaw + PI + 0.5, cam_pitch: 0.38, cam_dist: 7.0, focus: add(pos, [0.0, 0.5, 0.0]), cam_idle: 0.0,
+            touch: None, view_w: 390.0, view_h: 844.0,
+            cam: Cam { eye: [0.0; 3], at: [0.0; 3], fov: 0.9, aspect, view: [0.0; 16], proj: [0.0; 16], vp: [0.0; 16] },
+        };
+        for k in 0..4 { let f = g.ideal_foot(w, k, 0.0); g.feet[k] = Foot { pos: f, from: f, to: f, t: 1.0, swing: false, dur: 0.2 }; }
+        // butterflies by day, fireflies by night
+        for k in 0..7 {
+            let home = if w.patches.is_empty() { w.spawn } else { w.patches[k % w.patches.len()].0 };
+            let col = [[1.0, 0.75, 0.2], [0.35, 0.65, 1.0], [1.0, 1.0, 0.95], [1.0, 0.5, 0.25], [0.8, 0.55, 1.0], [1.0, 0.85, 0.3], [0.45, 0.8, 1.0]][k];
+            g.critters.push(Critter { p: add(home, [0.0, 1.0, 0.0]), v: [0.0; 3], home, col, phase: k as f32 * 1.7, kind: P_BUTTERFLY });
+        }
+        for k in 0..36 {
+            let a = k as f32 * 2.39996; let r = 3.0 + (k as f32 * 0.37).fract() * 14.0;
+            let c = if k % 3 == 0 { [w.pond_c[0], 0.0, w.pond_c[1]] } else { w.spawn };
+            let x = c[0] + a.cos() * r; let z = c[2] + a.sin() * r;
+            let home = [x, w.height(x, z).max(w.pond_level), z];
+            g.critters.push(Critter { p: add(home, [0.0, 0.8, 0.0]), v: [0.0; 3], home, col: [0.75, 1.0, 0.35], phase: k as f32 * 0.77, kind: P_FIREFLY });
+        }
+        g.update_cam(w, 1.0);
+        g
+    }
+
+    fn body_q(&self) -> Q { q_mul(q_yaw(self.yaw), q_mul(q_axis([1.0, 0.0, 0.0], self.lean[1]), q_axis([0.0, 0.0, 1.0], -self.lean[0]))) }
+    pub fn fwd(&self) -> V3 { [self.yaw.sin(), 0.0, self.yaw.cos()] }
+    pub fn right(&self) -> V3 { [self.yaw.cos(), 0.0, -self.yaw.sin()] }
+    pub fn body_center(&self) -> V3 { add(self.pos, [0.0, self.body_h + self.hop_y, 0.0]) }
+    /// where a foot wants to stand: under its hip, splayed a little, led by the velocity
+    fn ideal_foot(&self, w: &World, k: usize, lead: f32) -> V3 {
+        let hp = HIPS[k];
+        let splay = 1.25;
+        let off = add(mul(self.right(), hp[0] * splay), mul(self.fwd(), hp[2] * 1.05));
+        let mut p = add(add(self.pos, off), mul(self.vel, lead));
+        p[1] = w.height(p[0], p[2]).max(w.water_at(p[0], p[2]).unwrap_or(-99.0));
+        p
+    }
+
+    pub fn set_mode(&mut self, m: Mode, t: f32) { self.mode = m; self.mode_t = t; }
+
+    // ---------- input ----------
+    pub fn touch(&mut self, w: &World, phase: i32, id: i64, x: f32, y: f32, vw: f32, vh: f32) {
+        self.view_w = vw.max(1.0); self.view_h = vh.max(1.0);
+        match phase {
+            0 => {
+                let on = self.hit_bubble(x, y);
+                self.touch = Some(Touch { id, x, y, t: 0.0, moved: 0.0, on_bubble: on });
+                self.cam_idle = 0.0;
+            }
+            1 => {
+                let Some(tc) = self.touch.as_mut() else { return };
+                if tc.id != id { return; }
+                let (dx, dy) = (x - tc.x, y - tc.y);
+                tc.moved += len2(dx, dy); tc.x = x; tc.y = y;
+                if tc.on_bubble && tc.moved > 6.0 {
+                    // petting: the hand slides over the jelly
+                    let ray = self.ray(x, y);
+                    let c = self.body_center();
+                    let oc = sub(ray.0, c); let b = dot(oc, ray.1); let cc = dot(oc, oc) - 0.55 * 0.55;
+                    let hand = if b * b - cc > 0.0 { add(ray.0, mul(ray.1, -b - (b * b - cc).sqrt())) } else { add(c, mul(norm(sub(ray.0, c)), 0.5)) };
+                    self.pet_hand = Some(hand);
+                    self.pet_t = 0.35;
+                    let push = norm(sub(c, hand));
+                    self.nub_v = add(self.nub_v, mul([push[0], 0.0, push[2]], 0.03 * len2(dx, dy).min(30.0)));
+                    self.wob = (self.wob + 0.012 * len2(dx, dy).min(25.0)).min(0.6); self.wob_dir = norm(sub(hand, c));
+                } else if !tc.on_bubble {
+                    self.cam_yaw -= dx * 0.008;
+                    self.cam_pitch = clamp(self.cam_pitch + dy * 0.006, 0.08, 1.25);
+                    self.cam_idle = 0.0;
+                }
+            }
+            2 => {
+                let Some(tc) = self.touch.take() else { return };
+                if tc.id != id { return; }
+                if tc.moved < 14.0 && tc.t < 0.45 { self.tap(w, x, y, tc.on_bubble); }
+                self.pet_hand = None;
+            }
+            _ => { self.touch = None; self.pet_hand = None; }
+        }
+    }
+    pub fn zoom(&mut self, f: f32) { if f > 0.0 { self.cam_dist = clamp(self.cam_dist / f, 3.2, 16.0); self.cam_idle = 0.0; } }
+
+    fn tap(&mut self, w: &World, x: f32, y: f32, on_bubble: bool) {
+        if on_bubble {
+            self.events |= EV_POKED;
+            self.surprise = 1.0; self.wob = 0.9; self.wob_dir = norm(sub(self.body_center(), self.cam.eye));
+            self.sq_v -= 4.0;
+            if self.mode == Mode::Sleep { self.sq_v -= 2.0; return; }
+            if self.mode == Mode::Idle || self.mode == Mode::Wander { self.hop(4.2); }
+            let c = self.body_center();
+            for _ in 0..5 { self.spawn(P_SPARK, add(c, [self.rng.r(-0.3, 0.3), 0.3, self.rng.r(-0.3, 0.3)]), [self.rng.r(-0.6, 0.6), self.rng.r(0.8, 1.6), self.rng.r(-0.6, 0.6)], 0.7, 0.09, [1.0, 0.95, 0.7]); }
+            return;
+        }
+        let (ro, rd) = self.ray(x, y);
+        let Some((p, water)) = w.raycast(ro, rd) else { return };
+        if water {
+            self.splash(p, 1.0);
+            self.events |= EV_SPLASH;
+            if self.mode != Mode::Sleep && len(sub(p, self.pos)) < 12.0 { self.look_target = p; self.surprise = 0.6; }
+            return;
+        }
+        if self.mode == Mode::Sleep || self.mode == Mode::ToBed { return; }
+        // nearest walkable spot to the tap
+        let mut best = None;
+        for r in [0.0f32, 0.5, 1.0, 1.6] { for k in 0..8 {
+            let a = k as f32 * TAU / 8.0;
+            let q = [p[0] + a.cos() * r, p[2] + a.sin() * r];
+            if w.walkable(q[0], q[1]) { best = Some([q[0], w.height(q[0], q[1]), q[1]]); break; }
+        } if best.is_some() { break; } }
+        if let Some(b) = best {
+            self.target = b; self.has_target = true; self.set_mode(Mode::GoTo, 30.0);
+            self.tap_mark = Some((b, 0.0));
+            self.look_target = b;
+        }
+    }
+
+    pub fn splash(&mut self, p: V3, k: f32) {
+        self.ripples.push((p[0], p[2], self.t, k));
+        if self.ripples.len() > 4 { self.ripples.remove(0); }
+        for _ in 0..(10.0 * k) as usize {
+            let a = self.rng.r(0.0, TAU); let s = self.rng.r(0.6, 1.8) * k;
+            self.spawn(P_DROP, add(p, [0.0, 0.05, 0.0]), [a.cos() * s * 0.6, self.rng.r(1.6, 3.0) * k, a.sin() * s * 0.6], self.rng.r(0.6, 1.0), self.rng.r(0.03, 0.06), [0.8, 0.9, 1.0]);
+        }
+    }
+
+    pub fn action(&mut self, w: &World, a: i32) {
+        match a {
+            1 => { // feed: a berry drops from the sky a little in front of Bubble, toward the camera
+                if self.mode == Mode::Sleep || self.mode == Mode::ToBed { return; }
+                let to_cam = norm([self.cam.eye[0] - self.pos[0], 0.0, self.cam.eye[2] - self.pos[2]]);
+                let side = [-to_cam[2], 0.0, to_cam[0]];
+                let mut spot = add(self.pos, add(mul(to_cam, 1.6), mul(side, self.rng.r(-0.8, 0.8))));
+                if !w.walkable(spot[0], spot[2]) { spot = add(self.pos, mul(self.fwd(), 1.2)); }
+                spot[1] = w.height(spot[0], spot[2]) + 3.5;
+                self.berry = Some((spot, [0.0, -1.0, 0.0], 0.0));
+                self.look_target = spot; self.surprise = 0.4;
+                self.set_mode(Mode::Food, 12.0);
+            }
+            2 => { // play: the ball bounces in from the camera side and rolls past Bubble
+                if self.mode == Mode::Sleep || self.mode == Mode::ToBed { return; }
+                let to_cam = norm([self.cam.eye[0] - self.pos[0], 0.0, self.cam.eye[2] - self.pos[2]]);
+                let side = [-to_cam[2], 0.0, to_cam[0]];
+                let start = add(add(self.pos, mul(to_cam, 2.2)), [0.0, 1.8, 0.0]);
+                let v = add(mul(to_cam, -2.2), add(mul(side, self.rng.r(-1.2, 1.2)), [0.0, 2.0, 0.0]));
+                self.ball = Some((add(start, mul(side, 0.3)), v, [0.0, 0.0, 0.0, 1.0], 0.0));
+                self.kicks = 0;
+                self.set_mode(Mode::Ball, 28.0);
+                self.surprise = 0.5;
+            }
+            3 => { // rest: walk home and curl up
+                if self.mode == Mode::Sleep { return; }
+                self.target = w.nest; self.has_target = true; self.set_mode(Mode::ToBed, 60.0);
+            }
+            4 => { if self.mode == Mode::Sleep || self.mode == Mode::ToBed { self.wake(); } }
+            _ => {}
+        }
+    }
+    fn wake(&mut self) {
+        if self.mode == Mode::Sleep { self.events |= EV_WOKE; }
+        self.set_mode(Mode::Wake, 1.4); self.sq_v += 3.0;
+    }
+    fn hop(&mut self, v: f32) { if self.hop_y <= 0.001 { self.hop_v = v; self.sq_v -= 3.0; } }
+
+    fn spawn(&mut self, kind: u32, p: V3, v: V3, life: f32, size: f32, col: V3) {
+        if self.particles.len() >= 160 { return; }
+        let spin = self.rng.r(-2.0, 2.0);
+        self.particles.push(Particle { p, v, life, max: life, size, kind, col, spin });
+    }
+
+    // ---------- simulation ----------
+    pub fn step(&mut self, w: &World, dt: f32) {
+        let dt = dt.min(0.05);
+        self.t += dt;
+        if let Some(tc) = self.touch.as_mut() { tc.t += dt; }
+        self.think(w, dt);
+        self.walk(w, dt);
+        self.springs(w, dt);
+        self.face(dt);
+        self.things(w, dt);
+        self.ambient(w, dt);
+        self.update_cam(w, dt);
+    }
+
+    fn think(&mut self, w: &World, dt: f32) {
+        self.mode_t -= dt;
+        let sleepy = self.energy < 0.25;
+        // petting overrides everything but sleep
+        if self.pet_t > 0.0 {
+            self.pet_t -= dt; self.pet_cool -= dt;
+            if self.mode != Mode::Sleep {
+                self.has_target = false;
+                if self.pet_cool <= 0.0 {
+                    self.events |= EV_PETTED; self.pet_cool = 0.6;
+                    let c = self.body_center();
+                    let p = add(c, [self.rng.r(-0.25, 0.25), 0.5, self.rng.r(-0.25, 0.25)]);
+                    self.spawn(P_HEART, p, [self.rng.r(-0.15, 0.15), 0.55, self.rng.r(-0.15, 0.15)], 1.6, 0.16, [1.0, 0.35, 0.5]);
+                }
+            }
+        }
+        match self.mode {
+            Mode::Idle => {
+                self.has_target = false;
+                if self.mode_t <= 0.0 && self.pet_t <= 0.0 {
+                    let r = self.rng.f();
+                    if self.happiness > 0.65 && r < 0.18 && !sleepy { self.set_mode(Mode::Hop, 1.2); self.hop(3.6); }
+                    else { self.pick_wander(w); }
+                }
+                // glance around now and then
+                if self.rng.chance(dt * 0.4) { let a = self.rng.r(0.0, TAU); self.look_target = add(self.pos, [a.cos() * 4.0, 0.6, a.sin() * 4.0]); }
+            }
+            Mode::Hop => { if self.mode_t <= 0.0 { self.set_mode(Mode::Idle, self.rng.r(1.0, 3.0)); } }
+            Mode::Wander | Mode::GoTo => {
+                if !self.has_target || self.mode_t <= 0.0 || len2(self.target[0] - self.pos[0], self.target[2] - self.pos[2]) < 0.35 {
+                    self.has_target = false;
+                    let rest = if sleepy { self.rng.r(3.0, 6.0) } else { self.rng.r(1.5, 5.0) };
+                    self.set_mode(Mode::Idle, rest);
+                }
+            }
+            Mode::Food => {
+                match self.berry {
+                    Some((p, _, age)) if age > 0.0 && p[1] - w.height(p[0], p[2]) < 0.5 => {
+                        self.target = p; self.has_target = true; self.look_target = p;
+                        let d = len2(p[0] - self.pos[0], p[2] - self.pos[2]);
+                        if d < 0.62 { self.has_target = false; self.set_mode(Mode::Eat, 1.7); }
+                    }
+                    Some((p, _, _)) => { self.look_target = p; self.has_target = false; }
+                    None => self.set_mode(Mode::Idle, 1.0),
+                }
+                if self.mode_t <= 0.0 { self.berry = None; self.set_mode(Mode::Idle, 1.0); }
+            }
+            Mode::Eat => {
+                self.has_target = false;
+                let k = 1.7 - self.mode_t;
+                if k > 0.55 && self.berry.is_some() {
+                    self.berry = None; self.events |= EV_ATE; self.sq_v -= 5.0; self.wob = 0.5;
+                    let c = self.body_center();
+                    for _ in 0..4 { self.spawn(P_SPARK, add(c, [0.0, 0.1, 0.0]), [self.rng.r(-0.5, 0.5), self.rng.r(0.6, 1.2), self.rng.r(-0.5, 0.5)], 0.8, 0.08, [1.0, 0.5, 0.6]); }
+                }
+                if self.mode_t <= 0.0 { self.set_mode(Mode::Hop, 1.0); self.hop(3.4); }
+            }
+            Mode::Ball => {
+                if let Some((bp, bv, _, _)) = self.ball {
+                    self.look_target = bp;
+                    let d = len2(bp[0] - self.pos[0], bp[2] - self.pos[2]);
+                    let settled = len(bv) < 3.0;
+                    if settled { self.target = [bp[0], 0.0, bp[2]]; self.has_target = true; } else { self.has_target = false; }
+                    if d < 0.62 && bp[1] - w.height(bp[0], bp[2]) < 0.45 {
+                        // kick it on, away from Bubble, a little upward
+                        let dir = norm([bp[0] - self.pos[0], 0.0, bp[2] - self.pos[2]]);
+                        let side = [-dir[2], 0.0, dir[0]];
+                        let kick = add(add(mul(dir, self.rng.r(2.8, 4.2)), mul(side, self.rng.r(-1.2, 1.2))), [0.0, self.rng.r(1.5, 3.0), 0.0]);
+                        if let Some(b) = self.ball.as_mut() { b.1 = kick; }
+                        self.kicks += 1; self.events |= EV_PLAYED; self.sq_v -= 3.0; self.wob = 0.6;
+                        self.hop(2.4);
+                        if self.kicks >= 4 { self.set_mode(Mode::Hop, 1.4); }
+                    }
+                }
+                if self.mode_t <= 0.0 { self.set_mode(Mode::Idle, 2.0); }
+            }
+            Mode::ToBed => {
+                self.target = w.nest; self.has_target = true; self.look_target = add(w.nest, [0.0, 0.3, 0.0]);
+                if len2(w.nest[0] - self.pos[0], w.nest[2] - self.pos[2]) < 0.3 {
+                    self.has_target = false; self.set_mode(Mode::Sleep, 0.0); self.events |= EV_SLEPT; self.sq_v -= 2.0;
+                }
+                if self.mode_t <= 0.0 {
+                    // could not get home: nap where we are
+                    self.has_target = false; self.set_mode(Mode::Sleep, 0.0); self.events |= EV_SLEPT;
+                }
+            }
+            Mode::Sleep => {
+                self.has_target = false;
+                if self.rng.chance(dt * 0.7) {
+                    let c = self.body_center();
+                    self.spawn(P_Z, add(c, [0.15, 0.35, 0.0]), [0.12, 0.35, 0.0], 2.4, 0.13, [0.85, 0.9, 1.0]);
+                }
+                if self.energy >= 0.995 { self.wake(); }
+            }
+            Mode::Wake => { if self.mode_t <= 0.0 { self.set_mode(Mode::Idle, 1.5); self.hop(2.8); } }
+        }
+        // a ball left alone ends the game after a while
+        if let Some(b) = self.ball.as_mut() { b.3 += dt; if b.3 > 40.0 && self.mode != Mode::Ball { self.ball = None; } }
+    }
+
+    fn pick_wander(&mut self, w: &World) {
+        // wander somewhere interesting: a flower patch, the pond's edge, a berry bush, or just nearby
+        for _ in 0..30 {
+            let r = self.rng.f();
+            let c = if r < 0.3 && !w.patches.is_empty() { w.patches[self.rng.i(w.patches.len())].0 }
+                else if r < 0.45 { [w.pond_c[0], 0.0, w.pond_c[1]] }
+                else if r < 0.55 && !w.berry_bushes.is_empty() { w.berry_bushes[self.rng.i(w.berry_bushes.len())] }
+                else { self.pos };
+            let a = self.rng.r(0.0, TAU); let d = if r < 0.55 && r >= 0.3 && r < 0.45 { w.pond_r + self.rng.r(1.0, 2.0) } else { self.rng.r(1.0, 4.5) };
+            let p = [c[0] + a.cos() * d, 0.0, c[2] + a.sin() * d];
+            if len2(p[0] - self.pos[0], p[2] - self.pos[2]) > 14.0 || len2(p[0] - self.pos[0], p[2] - self.pos[2]) < 1.5 { continue; }
+            if !w.walkable(p[0], p[2]) { continue; }
+            self.target = [p[0], w.height(p[0], p[2]), p[2]]; self.has_target = true;
+            self.look_target = add(self.target, [0.0, 0.4, 0.0]);
+            self.set_mode(Mode::Wander, 20.0);
+            return;
+        }
+        self.set_mode(Mode::Idle, 2.0);
+    }
+
+    fn walk(&mut self, w: &World, dt: f32) {
+        let sleepy = self.energy < 0.25;
+        let base = if self.mode == Mode::Ball { 2.1 } else if self.mode == Mode::Food { 1.5 } else if sleepy { 0.55 } else { 0.95 };
+        let mut want = [0.0f32; 3];
+        if self.has_target {
+            let to = [self.target[0] - self.pos[0], 0.0, self.target[2] - self.pos[2]];
+            let d = len(to);
+            if d > 0.05 {
+                let mut dir = mul(to, 1.0 / d);
+                // steer around trunks and rocks
+                for o in &w.obstacles {
+                    let rel = [o[0] - self.pos[0], 0.0, o[1] - self.pos[2]];
+                    let dist = len(rel); let clear = o[2] + 0.55;
+                    if dist < clear + 1.2 && dot(rel, dir) > 0.0 {
+                        let side = cross(rel, [0.0, 1.0, 0.0]);
+                        let s = if dot(side, dir) > 0.0 { 1.0 } else { -1.0 };
+                        let push = sat((clear + 1.2 - dist) / 1.2);
+                        dir = norm(add(dir, mul(norm(side), s * push * 1.6)));
+                    }
+                }
+                let sp = base * sstep(0.0, 0.9, d);
+                want = mul(dir, sp);
+            }
+        }
+        // keep out of water and off steep ground: look ahead
+        let ahead = add(self.pos, mul(want, 0.5));
+        if len(want) > 0.01 && !w.walkable(ahead[0], ahead[2]) {
+            want = [0.0; 3];
+            if self.mode == Mode::Wander || self.mode == Mode::GoTo { self.has_target = false; }
+        }
+        let acc = if self.mode == Mode::Ball { 4.0 } else { 3.0 };
+        let old_v = self.vel;
+        let k = damp(acc, dt);
+        self.vel = lerp3(self.vel, want, k);
+        self.speed = len(self.vel);
+        let np = add(self.pos, mul(self.vel, dt));
+        if w.walkable(np[0], np[2]) || !w.walkable(self.pos[0], self.pos[2]) { self.pos = np; } else { self.vel = [0.0; 3]; self.speed = 0.0; }
+        self.pos[1] = w.height(self.pos[0], self.pos[2]);
+        // turn toward motion (or toward what we look at when standing)
+        let face = if self.speed > 0.08 { self.vel[0].atan2(self.vel[2]) } else {
+            let lt = sub(self.look_target, self.pos);
+            if len2(lt[0], lt[2]) > 0.5 && self.mode != Mode::Sleep { lt[0].atan2(lt[2]) } else { self.yaw }
+        };
+        let turn = if self.speed > 0.08 { 6.0 } else { 1.8 };
+        self.yaw += ang_diff(self.yaw, face) * damp(turn, dt);
+        // lean into acceleration (body frame)
+        let a = mul(sub(self.vel, old_v), 1.0 / dt.max(1e-4));
+        let la = [dot(a, self.right()), dot(a, self.fwd())];
+        self.lean_v[0] += -la[0] * 0.012; self.lean_v[1] += la[1] * 0.012;
+
+        // feet: diagonal pairs step when their spot drifts too far; the other pair waits
+        let swinging = |f: &[Foot; 4], p: usize| (0..4).any(|k| PAIR[k] == p && f[k].swing);
+        let progress = |f: &[Foot; 4], p: usize| (0..4).filter(|&k| PAIR[k] == p).map(|k| if f[k].swing { f[k].t } else { 1.0 }).fold(1.0f32, f32::min);
+        let tucked = self.mode == Mode::Sleep;
+        let thresh = if self.speed > 0.05 { 0.13 + self.speed * 0.08 } else { 0.09 };
+        let dur = clamp(0.24 - self.speed * 0.045, 0.13, 0.24);
+        for p in [1 - self.last_pair, self.last_pair] {
+            if swinging(&self.feet, p) || progress(&self.feet, 1 - p) < 0.55 || self.hop_y > 0.02 { continue; }
+            let mut need = 0.0f32;
+            for k in 0..4 { if PAIR[k] == p { let id = self.ideal_foot(w, k, 0.0); need = need.max(len2(id[0] - self.feet[k].pos[0], id[2] - self.feet[k].pos[2])); } }
+            if need > thresh {
+                for k in 0..4 { if PAIR[k] == p {
+                    let to = self.ideal_foot(w, k, dur * 1.6);
+                    let f = &mut self.feet[k];
+                    *f = Foot { pos: f.pos, from: f.pos, to, t: 0.0, swing: true, dur };
+                } }
+                self.last_pair = p;
+                break;
+            }
+        }
+        for k in 0..4 {
+            if tucked { continue; }
+            let f = &mut self.feet[k];
+            if f.swing {
+                f.t = (f.t + dt / f.dur).min(1.0);
+                let s = f.t * f.t * (3.0 - 2.0 * f.t);
+                let lift = (f.t * PI).sin() * (0.08 + 0.05 * self.speed.min(2.0));
+                let mut p = lerp3(f.from, f.to, s);
+                p[1] += lift;
+                f.pos = p;
+                if f.t >= 1.0 {
+                    f.swing = false; f.pos = f.to;
+                    self.sq_v -= 0.6 + 0.4 * self.speed; self.body_hv -= 0.25 * self.speed;
+                }
+            }
+        }
+        // never let a foot fall behind the body: a hard reach limit (it steps at once if it would)
+        for k in 0..4 {
+            let hip = add(self.body_center(), q_rot(self.body_q(), HIPS[k]));
+            let d = sub(self.feet[k].pos, hip);
+            let maxr = 0.62;
+            if len(d) > maxr {
+                let id = self.ideal_foot(w, k, 0.1);
+                let f = &mut self.feet[k];
+                *f = Foot { pos: f.pos, from: f.pos, to: id, t: 0.0, swing: true, dur: 0.12 };
+            }
+        }
+    }
+
+    fn springs(&mut self, w: &World, dt: f32) {
+        // squash and stretch
+        let mut rest = 1.0;
+        let mut stand = STAND;
+        match self.mode {
+            Mode::Sleep => { rest = 0.72; stand = 0.3; }
+            Mode::Eat => { let k = 1.7 - self.mode_t; let dip = (k * 3.6).sin().max(0.0); rest = 1.0 - 0.12 * dip; stand = STAND - 0.1 * dip; }
+            Mode::Wake => { rest = 1.0 + 0.18 * (self.mode_t * 2.2).sin().max(0.0); }
+            _ => {}
+        }
+        if self.pet_t > 0.0 && self.mode != Mode::Sleep { rest = 0.9; stand = STAND - 0.04; }
+        if self.energy < 0.25 && self.mode != Mode::Sleep { stand -= 0.04; rest -= 0.04; }
+        // breathing
+        rest += (self.t * if self.mode == Mode::Sleep { 1.3 } else { 2.2 }).sin() * 0.018;
+        let (kk, dd) = (180.0, 9.0);
+        self.sq_v += ((rest - self.sq) * kk - self.sq_v * dd) * dt;
+        self.sq += self.sq_v * dt; self.sq = clamp(self.sq, 0.55, 1.5);
+        // body height over the feet: the average of the planted feet, so slopes and steps carry the body
+        let ground = self.feet.iter().map(|f| f.pos[1]).sum::<f32>() / 4.0;
+        let ground = mix(ground, w.height(self.pos[0], self.pos[2]), 0.5);
+        let bob = if self.speed > 0.05 { (self.t * 12.0 * self.speed.min(2.0)).sin().abs() * 0.025 * self.speed.min(1.5) } else { 0.0 };
+        let target_h = (ground - self.pos[1]) + stand * (0.5 + 0.5 * self.sq) + bob;
+        self.body_hv += ((target_h - self.body_h) * 120.0 - self.body_hv * 14.0) * dt;
+        self.body_h += self.body_hv * dt;
+        // hop
+        if self.hop_v > 0.0 || self.hop_y > 0.0 {
+            self.hop_v -= 14.0 * dt; self.hop_y += self.hop_v * dt;
+            if self.hop_y <= 0.0 { self.hop_y = 0.0; if self.hop_v < -1.0 { self.sq_v -= self.hop_v.abs() * 1.2; } self.hop_v = 0.0; }
+        }
+        // lean spring
+        for i in 0..2 {
+            self.lean_v[i] += (-self.lean[i] * 60.0 - self.lean_v[i] * 7.0) * dt;
+            self.lean[i] += self.lean_v[i] * dt;
+            self.lean[i] = clamp(self.lean[i], -0.35, 0.35);
+        }
+        // the top nub (world-space offset) lags behind the body's motion like jelly: it is pushed opposite to the
+        // body's acceleration, including the vertical bounce, then springs back
+        let acc = mul(sub(self.vel, self.prev_vel), 1.0 / dt.max(1e-3));
+        self.prev_vel = self.vel;
+        let acc = [clamp(acc[0], -40.0, 40.0), clamp(self.body_hv * 4.0 + self.hop_v * 2.0, -40.0, 40.0) * 0.3, clamp(acc[2], -40.0, 40.0)];
+        for i in 0..3 {
+            self.nub_v[i] += (-self.nub[i] * 90.0 - self.nub_v[i] * 5.0 - acc[i] * 1.2) * dt;
+            self.nub[i] += self.nub_v[i] * dt;
+            self.nub[i] = clamp(self.nub[i], -0.12, 0.12);
+        }
+        // surface ripples decay
+        self.wob *= (-dt * 2.2).exp(); self.wob_ph += dt * 16.0;
+    }
+
+    fn face(&mut self, dt: f32) {
+        // blinks
+        self.next_blink -= dt;
+        if self.next_blink <= 0.0 { self.blink = 1.0; self.next_blink = self.rng.r(2.0, 5.5); if self.rng.chance(0.2) { self.next_blink = 0.25; } }
+        self.blink = (self.blink - dt * 7.0).max(0.0);
+        let sleep = if self.mode == Mode::Sleep { 1.0 } else { 0.0 };
+        self.sleep_k += (sleep - self.sleep_k) * damp(3.0, dt);
+        let happy = if self.pet_t > 0.0 || self.mode == Mode::Hop || (self.mode == Mode::Eat && self.mode_t < 1.0) { 1.0 } else { 0.0 };
+        self.happy_eyes += (happy - self.happy_eyes) * damp(8.0, dt);
+        let mo = if self.mode == Mode::Eat { let k = 1.7 - self.mode_t; if k < 0.6 { sstep(0.0, 0.3, k) } else { 0.25 * (k * 18.0).sin().abs() * sstep(1.7, 1.2, k) } }
+            else if self.mode == Mode::Ball && self.speed > 1.0 { 0.45 } else if self.surprise > 0.3 { 0.5 } else if self.mode == Mode::Hop { 0.35 } else { 0.0 };
+        self.mouth_open += (mo - self.mouth_open) * damp(10.0, dt);
+        let sm = 0.25 + 0.75 * self.happiness - 0.5 * sat(0.3 - self.hunger) * 3.0;
+        self.smile += (clamp(sm, -0.6, 1.0) - self.smile) * damp(2.0, dt);
+        let bl = if self.pet_t > 0.0 { 1.0 } else { 0.35 * self.happiness };
+        self.blush += (bl - self.blush) * damp(3.0, dt);
+        self.surprise = (self.surprise - dt * 1.5).max(0.0);
+        // eyes look at their target, or at the camera when nothing else is going on
+        let c = self.body_center();
+        let tgt = if self.mode == Mode::Idle && self.pet_t <= 0.0 && ((self.t * 0.31).sin() > 0.3) { self.cam.eye } else if self.pet_t > 0.0 { self.cam.eye } else { self.look_target };
+        let d = norm(sub(tgt, c));
+        let lx = dot(d, self.right()); let ly = d[1];
+        self.look[0] += (clamp(lx, -0.8, 0.8) - self.look[0]) * damp(10.0, dt);
+        self.look[1] += (clamp(ly, -0.6, 0.6) - self.look[1]) * damp(10.0, dt);
+    }
+
+    fn things(&mut self, w: &World, dt: f32) {
+        // berry falls, bounces, settles
+        if let Some((mut p, mut v, mut age)) = self.berry {
+            age += dt;
+            v[1] -= 9.8 * dt; p = add(p, mul(v, dt));
+            let g = w.height(p[0], p[2]);
+            if p[1] < g { p[1] = g; if v[1] < -1.0 { v[1] = -v[1] * 0.35; } else { v = [0.0; 3]; } }
+            if let Some(wl) = w.water_at(p[0], p[2]) { if p[1] < wl { self.splash(p, 0.6); self.berry = None; return; } }
+            self.berry = Some((p, v, age));
+        }
+        // ball: bounces, rolls downhill, spins with its motion, floats on water
+        if let Some((mut p, mut v, mut q, age)) = self.ball {
+            let r = 0.17;
+            v[1] -= 9.8 * dt;
+            let np = add(p, mul(v, dt));
+            for o in &w.obstacles {
+                let rel = [np[0] - o[0], 0.0, np[2] - o[1]]; let d = len(rel);
+                if d < o[2] + r && d > 1e-4 { let n = mul(rel, 1.0 / d); let vn = dot(v, n); if vn < 0.0 { v = sub(v, mul(n, 1.6 * vn)); } }
+            }
+            p = add(p, mul(v, dt));
+            let g = w.height(p[0], p[2]);
+            let wl = w.water_at(p[0], p[2]);
+            if let Some(wl) = wl {
+                if p[1] < wl + r * 0.4 {
+                    if v[1] < -2.0 { self.splash(p, 0.7); }
+                    p[1] = wl + r * 0.4; v[1] = v[1].max(0.0) * 0.2; v[0] *= 1.0 - dt * 1.5; v[2] *= 1.0 - dt * 1.5;
+                    // drift back to shore
+                    let home = norm(sub(self.pos, p)); v[0] += home[0] * dt * 0.6; v[2] += home[2] * dt * 0.6;
+                }
+            }
+            if p[1] < g + r {
+                p[1] = g + r;
+                let n = w.normal(p[0], p[2]);
+                let vn = dot(v, n);
+                if vn < 0.0 { v = sub(v, mul(n, (1.0 + if vn < -1.5 { 0.55 } else { 0.0 }) * vn)); }
+                // roll: downhill pull and friction
+                v = add(v, mul([n[0], 0.0, n[2]], 9.8 * dt));
+                let fr = 1.0 - dt * 1.1; v[0] *= fr; v[2] *= fr;
+            }
+            let hv = [v[0], 0.0, v[2]]; let sp = len(hv);
+            if sp > 1e-3 { let axis = cross([0.0, 1.0, 0.0], mul(hv, 1.0 / sp)); q = q_norm(q_mul(q_axis(axis, sp * dt / r), q)); }
+            if p[0].abs() > 60.0 || p[2].abs() > 60.0 { self.ball = None; } else { self.ball = Some((p, v, q, age)); }
+        }
+        // particles
+        let t = self.t;
+        for p in self.particles.iter_mut() {
+            p.life -= dt;
+            match p.kind {
+                P_DROP => { p.v[1] -= 9.8 * dt; }
+                P_HEART | P_Z => { p.v[0] += (t * 3.0 + p.spin).sin() * dt * 0.3; }
+                P_SPARK => { p.v = mul(p.v, 1.0 - dt * 2.0); p.v[1] -= 1.0 * dt; }
+                _ => {}
+            }
+            p.p = add(p.p, mul(p.v, dt));
+        }
+        self.particles.retain(|p| p.life > 0.0);
+        // ripples fade
+        let now = self.t; self.ripples.retain(|r| now - r.2 < 3.0);
+        if let Some(m) = self.tap_mark.as_mut() { m.1 += dt; if m.1 > 0.8 { self.tap_mark = None; } }
+        // Bubble splashes if it ever steps in water
+        let _ = w;
+    }
+
+    fn ambient(&mut self, w: &World, dt: f32) {
+        let day = sstep(5.5, 7.5, self.hour) * sstep(20.0, 18.0, self.hour);
+        let t = self.t;
+        let focus = self.focus;
+        for c in self.critters.iter_mut() {
+            c.phase += dt;
+            match c.kind {
+                P_BUTTERFLY => {
+                    // flutter around the home patch; follow it toward Bubble's area so they are seen
+                    let wander = [(c.phase * 0.37).sin() * 2.5 + (c.phase * 0.91).sin(), 0.6 + 0.5 * (c.phase * 0.53).sin().abs(), (c.phase * 0.29).cos() * 2.5 + (c.phase * 0.77).cos()];
+                    let home = if len(sub(c.home, focus)) > 18.0 { lerp3(c.home, focus, 0.7) } else { c.home };
+                    let mut tgt = add(home, wander);
+                    tgt[1] = w.height(tgt[0], tgt[2]) + wander[1];
+                    let jitter = [(t * 9.0 + c.phase).sin() * 0.6, (t * 13.0 + c.phase * 2.0).sin() * 0.8, (t * 7.0 + c.phase).cos() * 0.6];
+                    c.v = lerp3(c.v, add(mul(sub(tgt, c.p), 0.8), jitter), damp(2.0, dt));
+                    c.p = add(c.p, mul(c.v, dt));
+                }
+                _ => {
+                    let drift = [(c.phase * 0.23).sin() * 1.2, 0.5 + 0.4 * (c.phase * 0.41).sin(), (c.phase * 0.19).cos() * 1.2];
+                    let mut tgt = add(c.home, drift); tgt[1] = w.height(tgt[0], tgt[2]).max(w.pond_level) + drift[1];
+                    c.v = lerp3(c.v, mul(sub(tgt, c.p), 0.6), damp(1.5, dt));
+                    c.p = add(c.p, mul(c.v, dt));
+                }
+            }
+        }
+        let _ = day;
+    }
+
+    // ---------- camera ----------
+    pub fn update_cam(&mut self, w: &World, dt: f32) {
+        let want = add(self.pos, [0.0, 0.55, 0.0]);
+        self.focus = lerp3(self.focus, want, damp(4.0, dt));
+        self.cam_idle += dt;
+        // when left alone a while, drift gently behind-and-beside Bubble's view
+        if self.cam_idle > 8.0 && self.speed > 0.3 {
+            let behind = self.yaw + PI + 0.6;
+            self.cam_yaw += ang_diff(self.cam_yaw, behind) * damp(0.15, dt);
+        }
+        let (cp, sp) = (self.cam_pitch.cos(), self.cam_pitch.sin());
+        let dir = [self.cam_yaw.sin() * cp, sp, self.cam_yaw.cos() * cp];
+        let mut eye = add(self.focus, mul(dir, self.cam_dist));
+        // keep above ground and water
+        let g = w.height(eye[0], eye[2]).max(SEA_CLEAR);
+        if eye[1] < g + 0.6 { eye[1] = g + 0.6; }
+        let aspect = self.cam.aspect;
+        let fov = if aspect < 1.0 { 0.95 } else { 0.7 };
+        let view = m_look_at(eye, self.focus, [0.0, 1.0, 0.0]);
+        let proj = m_persp_rev_inf(fov, aspect, 0.1);
+        self.cam = Cam { eye, at: self.focus, fov, aspect, view, proj, vp: m_mul(&proj, &view) };
+    }
+    pub fn ray(&self, x: f32, y: f32) -> (V3, V3) {
+        let nx = x / self.view_w * 2.0 - 1.0; let ny = 1.0 - y / self.view_h * 2.0;
+        let inv = m_inverse(&self.cam.vp);
+        let far = m_xform(&inv, [nx, ny, 0.5]);
+        let p = [far[0] / far[3], far[1] / far[3], far[2] / far[3]];
+        (self.cam.eye, norm(sub(p, self.cam.eye)))
+    }
+    fn hit_bubble(&self, x: f32, y: f32) -> bool {
+        let (ro, rd) = self.ray(x, y);
+        let c = self.body_center();
+        let oc = sub(ro, c); let b = dot(oc, rd); let cc = dot(oc, oc) - 0.7 * 0.7;
+        b * b - cc > 0.0 && -b > 0.0
+    }
+
+    /// Bubble's body frame for the renderer
+    pub fn body_frame(&self) -> (V3, Q) { (self.body_center(), self.body_q()) }
+}
+
+const SEA_CLEAR: f32 = 0.2;

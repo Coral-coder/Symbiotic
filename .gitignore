@@ -65,3 +65,9 @@ xcuserdata/
 ## Gemini / Antigravity
 .gemini/
 /Users/arakirley/.gemini/
+
+# Rust engine build output
+engine/target/
+
+# The shared Xcode scheme is part of the project (the rule above ignores schemes)
+!Symbiotic.xcodeproj/xcshareddata/xcschemes/*.xcscheme

@@ -1,0 +1,30 @@
+[package]
+name = "symbiotic_engine"
+version = "0.1.0"
+edition = "2021"
+description = "Symbiotic's world and creature renderer: a code-generated meadow island and Bubble, drawn with wgpu (Metal on iPhone)"
+license = "MIT"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "preview"
+path = "src/bin/preview.rs"
+
+[dependencies]
+wgpu = "30"
+bytemuck = { version = "1", features = ["derive"] }
+log = "0.4"
+pollster = "0.4"
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+
+[profile.dev]
+opt-level = 2
