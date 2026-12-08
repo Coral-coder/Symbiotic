@@ -60,6 +60,10 @@ struct HomeView: View {
                     }
                 case .goals:
                     GoalsSheet(model: model, name: activeCreature?.name ?? "Bubble")
+                case .growth:
+                    if let creature = activeCreature {
+                        GrowthSheet(model: model, creature: creature)
+                    }
                 }
             }
             .presentationDetents([.medium, .large])
@@ -247,6 +251,9 @@ private struct CareHUD: View {
                     }
                     RoundIconButton(symbol: "tshirt.fill", label: "Wardrobe") {
                         open(.wardrobe)
+                    }
+                    RoundIconButton(symbol: "leaf.fill", label: "Growth") {
+                        open(.growth)
                     }
                 }
             }

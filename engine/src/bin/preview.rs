@@ -161,6 +161,32 @@ fn main() {
             e.game.accessory = 0;
         }
     }
+    if want("grow") {
+        e.game.hour = 13.0;
+        let w = &e.world as *const _; e.game.action(unsafe { &*w }, 3); e.game.action(unsafe { &*w }, 4);
+        e.game.set_mode(symbiotic_engine::game::Mode::Idle, 1.0e3);
+        // size, plump, ears, tuft, antenna, tail, pattern, amount
+        let looks: [(&str, [f32; 8]); 7] = [
+            ("grow_baby", [0.72, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.15]),
+            ("grow_kid_plump", [0.85, 0.8, 0.0, 0.4, 0.0, 0.0, 1.0, 0.5]),
+            ("grow_teen_bouncy", [0.95, 0.1, 0.9, 0.0, 0.0, 0.6, 2.0, 0.8]),
+            ("grow_adult_dreamy", [1.05, 0.2, 0.3, 0.0, 1.0, 0.3, 3.0, 1.0]),
+            ("grow_adult_cuddly", [1.05, 0.4, 0.5, 1.0, 0.0, 0.8, 4.0, 1.0]),
+            ("grow_adult_back", [1.05, 0.4, 0.5, 1.0, 0.0, 0.8, 1.0, 1.0]),
+            ("grow_adult_night", [1.05, 0.2, 0.3, 0.0, 1.0, 0.3, 3.0, 1.0]),
+        ];
+        e.game.cam_dist = 2.8; e.game.cam_pitch = 0.2; e.game.cam_yaw = e.game.yaw + 0.5;
+        for (name, l) in looks.iter() {
+            let g = &mut e.game;
+            g.size = l[0]; g.plump = l[1]; g.form = [l[2], l[3], l[4], l[5]]; g.pattern = [l[6], l[7]];
+            g.happy_eyes = 0.0; g.smile = 0.6; g.blush = 0.3; g.look = [0.0, 0.05];
+            if name.ends_with("back") { g.cam_yaw = g.yaw + 2.6; } else { g.cam_yaw = g.yaw + 0.5; }
+            if name.ends_with("night") { g.hour = 22.5; } else { g.hour = 13.0; }
+            run(&mut e, 1.2);
+            shot(&mut e, name);
+        }
+        e.game.size = 1.0; e.game.plump = 0.0; e.game.form = [0.0; 4]; e.game.pattern = [0.0; 2];
+    }
     if want("rush") {
         e.game.hour = 13.0;
         let w = &e.world as *const _; e.game.action(unsafe { &*w }, 5);

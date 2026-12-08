@@ -158,6 +158,20 @@ pub extern "C" fn sym_engine_fps(engine: *mut SymEngine) -> f32 { let mut out = 
 #[no_mangle]
 pub extern "C" fn sym_engine_set_accessory(engine: *mut SymEngine, accessory: i32) { with(engine, |e| e.game.accessory = accessory.clamp(0, 5) as u32) }
 
+/// how grown Bubble is and what care has given him: size (1 = earlier builds), plump, ears, tuft, antenna and tail (0..1),
+/// his pattern (0 none, 1 spots, 2 stripes, 3 clouds, 4 hearts) and how strongly it shows (0..1)
+#[no_mangle]
+pub extern "C" fn sym_engine_set_growth(engine: *mut SymEngine, size: f32, plump: f32, ears: f32, tuft: f32, antenna: f32, tail: f32, pattern: i32, pattern_amount: f32) {
+    with(engine, |e| {
+        let f = |v: f32| if v.is_finite() { math::sat(v) } else { 0.0 };
+        let g = &mut e.game;
+        g.size = if size.is_finite() { size.clamp(0.5, 1.3) } else { 1.0 };
+        g.plump = f(plump);
+        g.form = [f(ears), f(tuft), f(antenna), f(tail)];
+        g.pattern = [pattern.clamp(0, 4) as f32, f(pattern_amount)];
+    })
+}
+
 /// what a mini-game is doing, for the app's game screen (see SymPlayState in the header)
 #[repr(C)]
 pub struct SymPlayState {

@@ -75,6 +75,11 @@ float sym_engine_fps(SymEngine *engine);
 // what Bubble wears on his head: 0 nothing, 1 sprout, 2 daisy, 3 bow, 4 party hat, 5 crown.
 void sym_engine_set_accessory(SymEngine *engine, int32_t accessory);
 
+// how grown Bubble is and what care has given him. size: 1 is the size of earlier builds (0.5..1.3).
+// plump, ears, tuft, antenna, tail: 0..1. pattern: 0 none, 1 spots, 2 stripes, 3 clouds, 4 hearts; pattern_amount 0..1.
+void sym_engine_set_growth(SymEngine *engine, float size, float plump, float ears, float tuft, float antenna, float tail,
+                           int32_t pattern, float pattern_amount);
+
 // the mini-game being played. game: 0 none, 1 Berry Rush, 2 Hide and Seek. After SYM_EVENT_GAME_OVER, game is 0 and
 // score, best_combo and caught still hold the finished game's results until the next game starts.
 // Hide and Seek: phase 0 while Bubble hides (cover the screen and count; time_left counts down), 1 while the player

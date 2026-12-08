@@ -32,7 +32,7 @@ struct GU {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct BU {
     q: V4, c: V4, bmin: V4, bmax: V4, feet: [V4; 4], hips: [V4; 4], nub: V4, shape: V4,
-    col1: V4, col2: V4, col3: V4, face: V4, face2: V4, wob: V4, face3: V4, face4: V4,
+    col1: V4, col2: V4, col3: V4, face: V4, face2: V4, wob: V4, face3: V4, face4: V4, form: V4, form2: V4,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -353,9 +353,9 @@ impl Renderer {
         // ---- spheres for soft shadows and grass pushing: Bubble, its feet, the ball, the berry
         let (bc, bq) = game.body_frame();
         let mut sph = [[0.0f32; 4]; 8];
-        sph[0] = v4(bc, 0.34);
+        sph[0] = v4(bc, 0.34 * game.size);
         let air = sstep(0.0, 0.08, game.hop_y.max(game.lift));
-        for k in 0..4 { let f = foot_world(game, k); sph[1 + k] = v4(f, 0.058 * (1.0 - air)); }
+        for k in 0..4 { let f = foot_world(game, k); sph[1 + k] = v4(f, 0.058 * game.size * (1.0 - air)); }
         if let Some((p, _, _, _)) = game.ball { sph[5] = v4(p, 0.17); }
         if let Some((p, _, _)) = game.berry { sph[6] = v4(add(p, [0.0, 0.1, 0.0]), 0.1); }
         let mut rip = [[0.0f32; 4]; 4];
@@ -511,19 +511,20 @@ impl Renderer {
     fn bubble_uniform(&self, game: &Game, c: V3, q: Q, glow: f32) -> BU {
         let qi = [-q[0], -q[1], -q[2], q[3]];
         let sq = game.sq;
-        let base = [0.36, 0.31, 0.34];
+        let base = game.radii();
+        let gs = game.size;
         let sxz = 1.0 / sq.max(0.3).sqrt();
         let shape = [base[0] * sxz, base[1] * sq, base[2] * sxz];
         let sleep = game.sleep_k;
         let mut feet = [[0.0f32; 4]; 4];
         let mut hips = [[0.0f32; 4]; 4];
-        let fr = 0.058;
+        let fr = 0.058 * gs;
         let mut lo = [-shape[0], -shape[1], -shape[2]];
         let mut hi = [shape[0], shape[1], shape[2]];
         for k in 0..4 {
-            let h = HIPS[k];
+            let h = game.hip(k);
             let hip = [h[0] * sxz, -shape[1] * 0.6, h[2] * sxz];
-            hips[k] = v4(hip, 0.09);
+            hips[k] = v4(hip, 0.09 * gs);
             let fw = foot_world(game, k);
             let mut fl = q_rot(qi, sub(fw, c));
             // asleep, the feet tuck in under the body; in the air they come up with it instead of stretching to the ground
@@ -536,7 +537,7 @@ impl Renderer {
             let rest = [h[0] * 1.15, -shape[1] * 0.97, h[2] * 1.15];
             let mut d = sub(fl, rest);
             let reach = (d[0] * d[0] + d[2] * d[2]).sqrt();
-            let lim = 0.13;
+            let lim = 0.13 * gs;
             if reach > lim { d[0] *= lim / reach; d[2] *= lim / reach; }
             d[1] = d[1].clamp(crate::game::FOOT_DOWN, crate::game::FOOT_UP);
             fl = add(rest, d);
@@ -547,9 +548,13 @@ impl Renderer {
         let nub = [nub_off[0], 0.0, nub_off[2]];
         // room for the smooth blends to bulge, the jiggle, and the top's lag
         let pad = 0.07 + nub[0].abs().max(nub[2].abs());
-        let lo = [lo[0] - pad, lo[1] - pad, lo[2] - pad]; let mut hi = [hi[0] + pad, hi[1] + pad, hi[2] + pad];
+        let mut lo = [lo[0] - pad, lo[1] - pad, lo[2] - pad]; let mut hi = [hi[0] + pad, hi[1] + pad, hi[2] + pad];
         // room on top for a hat
-        if game.accessory != 0 { hi[1] += 0.26; }
+        if game.accessory != 0 { hi[1] += 0.26 * gs; }
+        // room for ears, a tuft, an antenna and a tail
+        hi[1] += 0.2 * gs * game.form[1].max(game.form[2]).max(game.form[0] * 0.5);
+        lo[2] -= 0.1 * gs * game.form[3];
+        for a in [0usize, 2] { lo[a] -= 0.06 * gs * game.form[0]; hi[a] += 0.06 * gs * game.form[0]; }
         let wd = q_rot(qi, game.wob_dir);
         let c1 = hue_rgb(self.hues[0], 0.5, 0.95);
         let c2 = hue_rgb(self.hues[1], 0.62, 0.78);
@@ -560,13 +565,14 @@ impl Renderer {
             col1: v4(c1, 0.12 + 0.45 * glow), col2: v4(c2, 0.0), col3: v4(c3, 0.0),
             face: [game.blink, game.happy_eyes, sleep, game.mouth_open], face2: [game.smile, game.blush, game.look[0], game.look[1]],
             wob: v4(wd, game.surprise),
-            face3: [game.surprise, game.sad, game.eager, game.sour], face4: [game.chew, game.accessory as f32, 0.0, 0.0],
+            face3: [game.surprise, game.sad, game.eager, game.sour], face4: [game.chew, game.accessory as f32, gs, game.plump],
+            form: game.form, form2: [game.pattern[0], game.pattern[1], 0.0, 0.0],
         }
     }
 }
 
 /// a foot's centre in world space (the game plants the sole on the ground)
-fn foot_world(game: &Game, k: usize) -> V3 { add(game.feet[k].pos, [0.0, 0.042, 0.0]) }
+fn foot_world(game: &Game, k: usize) -> V3 { add(game.feet[k].pos, [0.0, 0.042 * game.size, 0.0]) }
 
 fn make_targets(d: &wgpu::Device, bgl: &wgpu::BindGroupLayout, pubo: &wgpu::Buffer, s: &wgpu::Sampler, msaa: u32, ow: u32, oh: u32, scale: f32) -> Targets {
     let w = ((ow as f32 * scale) as u32).max(16); let h = ((oh as f32 * scale) as u32).max(16);

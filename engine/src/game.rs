@@ -93,6 +93,10 @@ pub struct Game {
     spawn_t: f32, pub rush: Vec<RushBerry>, pub arena: V3,
     pub seek_round: u32, pub seek_phase: u32, pub seek_t: f32, seek_misses: u32, hide: Option<V3>, next_hint: f32,
     pub accessory: u32,
+    /// how grown he is (1 = the size of earlier builds) and how round berries have made him
+    pub size: f32, pub plump: f32,
+    /// how he looks: ears, tuft, antenna, tail (0..1 each), his pattern (0 none, 1 spots, 2 stripes, 3 clouds, 4 hearts) and how strong it is
+    pub form: [f32; 4], pub pattern: [f32; 2],
     // things
     pub berry: Option<(V3, V3, f32)>,
     pub ball: Option<(V3, V3, Q, f32)>, kicks: u32,
@@ -128,7 +132,7 @@ impl Game {
             play: Play::None, play_t: 0.0, score: 0, combo: 0, best_combo: 0, caught: 0, last_gain: 0,
             spawn_t: 0.0, rush: vec![], arena: pos,
             seek_round: 0, seek_phase: 0, seek_t: 0.0, seek_misses: 0, hide: None, next_hint: 0.0,
-            accessory: 0,
+            accessory: 0, size: 1.0, plump: 0.0, form: [0.0; 4], pattern: [0.0; 2],
             berry: None, ball: None, kicks: 0, particles: vec![], critters: vec![], ripples: vec![], tap_mark: None,
             hunger: 0.8, energy: 0.8, happiness: 0.8, hour: 13.0, events: 0,
             cam_yaw: yaw + PI + 0.5, cam_pitch: 0.38, cam_dist: 7.0, focus: add(pos, [0.0, 0.5, 0.0]), cam_idle: 0.0,
@@ -159,10 +163,15 @@ impl Game {
     }
     pub fn fwd(&self) -> V3 { [self.yaw.sin(), 0.0, self.yaw.cos()] }
     pub fn right(&self) -> V3 { [self.yaw.cos(), 0.0, -self.yaw.sin()] }
+    /// the body's radii at rest, grown and rounded
+    pub fn radii(&self) -> V3 { let s = self.size; let p = self.plump; [0.36 * s * (1.0 + 0.14 * p), 0.31 * s * (1.0 - 0.04 * p), 0.34 * s * (1.0 + 0.14 * p)] }
+    /// a hip, grown with the body
+    pub fn hip(&self, k: usize) -> V3 { let s = self.size; let w = 1.0 + 0.1 * self.plump; [HIPS[k][0] * s * w, HIPS[k][1] * s, HIPS[k][2] * s * w] }
+    pub fn stand(&self) -> f32 { STAND * self.size * (1.0 - 0.04 * self.plump) }
     pub fn body_center(&self) -> V3 { add(self.pos, [0.0, self.body_h + self.hop_y, 0.0]) }
     /// where a foot wants to stand: under its hip, splayed a little, led by the velocity
     fn ideal_foot(&self, w: &World, k: usize, lead: f32) -> V3 {
-        let hp = HIPS[k];
+        let hp = self.hip(k);
         // feet sit right at the rim of the blob so only their tips peek out
         let splay = 1.45;
         let off = add(mul(self.right(), hp[0] * splay), mul(self.fwd(), hp[2] * 1.35));
@@ -443,7 +452,7 @@ impl Game {
         let fx = sub(self.arena, spot);
         self.yaw = fx[0].atan2(fx[2]);
         for k in 0..4 { let f = self.ideal_foot(w, k, 0.0); self.feet[k] = Foot { pos: f, from: f, to: f, t: 1.0, swing: false, dur: 0.2 }; }
-        self.body_h = STAND; self.body_hv = 0.0; self.hop_y = 0.0; self.hop_v = 0.0;
+        self.body_h = self.stand(); self.body_hv = 0.0; self.hop_y = 0.0; self.hop_v = 0.0;
         self.look_target = add(self.arena, [0.0, 0.5, 0.0]);
         self.next_hint = 11.0;
     }
@@ -718,7 +727,7 @@ impl Game {
         let swinging = |f: &[Foot; 4], p: usize| (0..4).any(|k| PAIR[k] == p && f[k].swing);
         let progress = |f: &[Foot; 4], p: usize| (0..4).filter(|&k| PAIR[k] == p).map(|k| if f[k].swing { f[k].t } else { 1.0 }).fold(1.0f32, f32::min);
         let tucked = self.mode == Mode::Sleep;
-        let thresh = if self.speed > 0.05 { 0.13 + self.speed * 0.08 } else { 0.09 };
+        let thresh = (if self.speed > 0.05 { 0.13 + self.speed * 0.08 } else { 0.09 }) * self.size.max(0.6);
         let dur = clamp(0.24 - self.speed * 0.045, 0.13, 0.24);
         for p in [1 - self.last_pair, self.last_pair] {
             if swinging(&self.feet, p) || progress(&self.feet, 1 - p) < 0.55 || self.hop_y > 0.02 { continue; }
@@ -752,9 +761,9 @@ impl Game {
         }
         // never let a foot fall behind the body: a hard reach limit (it steps at once if it would)
         for k in 0..4 {
-            let hip = add(self.body_center(), q_rot(self.body_q(), HIPS[k]));
+            let hip = add(self.body_center(), q_rot(self.body_q(), self.hip(k)));
             let d = sub(self.feet[k].pos, hip);
-            let maxr = 0.62;
+            let maxr = 0.62 * self.size;
             if len(d) > maxr {
                 let id = self.ideal_foot(w, k, 0.1);
                 let f = &mut self.feet[k];
@@ -766,15 +775,16 @@ impl Game {
     fn springs(&mut self, w: &World, dt: f32) {
         // squash and stretch
         let mut rest = 1.0;
-        let mut stand = STAND;
+        let st = self.stand();
+        let mut stand = st;
         match self.mode {
-            Mode::Sleep => { rest = 0.72; stand = 0.24; }
-            Mode::Eat => { let k = 1.7 - self.mode_t; let dip = (k * 3.6).sin().max(0.0); rest = 1.0 - 0.12 * dip; stand = STAND - 0.05 * dip; }
+            Mode::Sleep => { rest = 0.72; stand = 0.24 * self.size; }
+            Mode::Eat => { let k = 1.7 - self.mode_t; let dip = (k * 3.6).sin().max(0.0); rest = 1.0 - 0.12 * dip; stand = st - 0.05 * dip * self.size; }
             Mode::Wake => { rest = 1.0 + 0.18 * (self.mode_t * 2.2).sin().max(0.0); }
             _ => {}
         }
-        if self.pet_t > 0.0 && self.mode != Mode::Sleep { rest = 0.9; stand = STAND - 0.04; }
-        if self.play == Play::Seek && self.seek_phase == 1 { rest = 0.88; stand = STAND - 0.05; }
+        if self.pet_t > 0.0 && self.mode != Mode::Sleep { rest = 0.9; stand = st - 0.04 * self.size; }
+        if self.play == Play::Seek && self.seek_phase == 1 { rest = 0.88; stand = st - 0.05 * self.size; }
         if self.chew_t > 0.0 { rest -= 0.04 * (self.t * 22.0).sin().abs(); }
         if self.sour_t > 0.0 { rest -= 0.06; }
         if self.energy < 0.25 && self.mode != Mode::Sleep { stand -= 0.04; rest -= 0.04; }
@@ -811,10 +821,13 @@ impl Game {
         self.body_hv += ((target_h - self.body_h) * 120.0 - self.body_hv * 14.0) * dt;
         self.body_h += self.body_hv * dt;
         // hard floor for the nest: the round underside of the body rides over the rim and the bed, never through
-        let sy = 0.31 * self.sq;
+        let rad = self.radii();
+        let sy = rad[1] * self.sq;
+        let rr = rad[0].max(rad[2]) * 1.05;
         let mut min_h = f32::MIN;
         for r in [0.0f32, 0.12, 0.22, 0.3] {
-            let prof = sy * (1.0 - (r / 0.38) * (r / 0.38)).max(0.0).sqrt() - 0.015;
+            let r = r * rr / 0.38;
+            let prof = sy * (1.0 - (r / rr) * (r / rr)).max(0.0).sqrt() - 0.015;
             for a in 0..if r == 0.0 { 1 } else { 8 } {
                 let ang = a as f32 * PI / 4.0;
                 let (x, z) = (self.pos[0] + ang.cos() * r, self.pos[2] + ang.sin() * r);

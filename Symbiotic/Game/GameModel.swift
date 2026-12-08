@@ -51,6 +51,8 @@ final class GameModel {
 
     /// Level, streak, goals, best scores and hats for the active creature.
     var progress = PlayerProgress()
+    /// How the active creature is growing up.
+    var growth = Growth()
 
     @ObservationIgnored private(set) var creature: Creature?
     @ObservationIgnored private var context: ModelContext?
@@ -130,6 +132,7 @@ final class GameModel {
             pushCreature(engine)
             pushNeeds(engine)
             pushHat(engine)
+            pushGrowth(engine)
         }
     }
 
@@ -147,6 +150,7 @@ final class GameModel {
         pushNeeds(engine)
         pushClock(engine)
         pushHat(engine)
+        pushGrowth(engine)
         let now = CACurrentMediaTime()
         lastSecondTick = now
         lastClockPush = now
@@ -268,6 +272,10 @@ final class GameModel {
         }
         if GameModel.has(events, UInt32(SYM_EVENT_SLEPT)), !isSleeping {
             isSleeping = true
+            grow { $0.slept += 1 }
+        }
+        if GameModel.has(events, UInt32(SYM_EVENT_FOUND)) {
+            grow { $0.found += 1 }
         }
         if GameModel.has(events, UInt32(SYM_EVENT_WOKE)), isSleeping {
             isSleeping = false
@@ -283,6 +291,7 @@ final class GameModel {
             needsChanged = true
             goal(.feed)
             gainXP(8)
+            grow { $0.fed += 1 }
         }
         if GameModel.has(events, UInt32(SYM_EVENT_PETTED)) {
             creature.happiness = clamp(creature.happiness + 0.03)
@@ -290,6 +299,7 @@ final class GameModel {
             needsChanged = true
             goal(.pet)
             gainXP(1)
+            grow { $0.petted += 1 }
         }
         if GameModel.has(events, UInt32(SYM_EVENT_PLAYED)) {
             creature.happiness = clamp(creature.happiness + 0.12)
@@ -298,12 +308,14 @@ final class GameModel {
             needsChanged = true
             goal(.ball)
             gainXP(6)
+            grow { $0.played += 1 }
         }
         if GameModel.has(events, UInt32(SYM_EVENT_CAUGHT)) {
             // every berry he catches is a little snack
             creature.hunger = clamp(creature.hunger + 0.02)
             creature.happiness = clamp(creature.happiness + 0.01)
             needsChanged = true
+            grow { $0.berries += 1 }
         }
         if GameModel.has(events, UInt32(SYM_EVENT_SOUR)) {
             creature.happiness = clamp(creature.happiness - 0.01)
@@ -477,6 +489,7 @@ final class GameModel {
             xp = 20 + total / 3
         }
         progress.gamesPlayed += 1
+        grow { $0.games += 1 }
 
         if let creature {
             creature.points += stars
@@ -499,10 +512,14 @@ final class GameModel {
     private func loadProgress() {
         guard let creature else {
             progress = PlayerProgress()
+            growth = Growth()
             return
         }
         progress = PlayerProgress.load(for: creature.id)
+        growth = Growth.load(for: creature, progress: progress)
+        growth.save(for: creature.id)
         checkIn()
+        growPatternIfReady()
     }
 
     /// New day: fresh goals, and the streak goes up (or starts over).
@@ -579,6 +596,55 @@ final class GameModel {
             pushHat(engine)
             sym_engine_action(engine, Int32(SYM_ACTION_CELEBRATE))
         }
+    }
+
+    /// Counts some care toward growing up, pushes his new look, and celebrates a new stage.
+    private func grow(_ change: (inout Growth) -> Void) {
+        guard let creature else { return }
+        let before = growth.stage
+        let trait = growth.strongest
+        change(&growth)
+        growth.save(for: creature.id)
+        if let engine = view?.engine { pushGrowth(engine) }
+        if growth.stage != before, growPatternIfReady() {
+            // the pattern banner says it
+        } else if growth.stage != before {
+            show(Banner(title: "\(creature.name) grew into a \(growth.stage.title.lowercased())!",
+                        subtitle: growth.stage == .adult ? "All grown up" : "See how in Growth",
+                        symbol: "leaf.fill"))
+            send(Int32(SYM_ACTION_CELEBRATE))
+            noticeHaptic.notificationOccurred(.success)
+        } else if growth.stage != .baby, let now = growth.strongest, now != trait, trait == nil {
+            show(Banner(title: "Something is growing", subtitle: "\(now.title): \(now.how.lowercased())", symbol: now.symbol))
+        }
+    }
+
+    /// A plain blob grows his own pattern once he is a teen, from the care he got most.
+    @discardableResult
+    private func growPatternIfReady() -> Bool {
+        guard let creature, !growth.patternGrown, growth.stage.rawValue >= Growth.Stage.teen.rawValue else { return false }
+        growth.patternGrown = true
+        growth.save(for: creature.id)
+        guard creature.pattern == .plain else { return false }
+        creature.pattern = growth.earnedPattern
+        dirty = true
+        if let engine = view?.engine { pushGrowth(engine) }
+        show(Banner(title: "\(creature.name) grew \(creature.pattern.title.lowercased())!",
+                    subtitle: "His own pattern, from how you care for him", symbol: "sparkles"))
+        send(Int32(SYM_ACTION_CELEBRATE))
+        noticeHaptic.notificationOccurred(.success)
+        return true
+    }
+
+    private func pushGrowth(_ engine: OpaquePointer) {
+        guard let creature else {
+            sym_engine_set_growth(engine, 1, 0, 0, 0, 0, 0, 0, 0)
+            return
+        }
+        let g = growth
+        sym_engine_set_growth(engine, Float(g.size), Float(g.shown(.plump)), Float(g.shown(.ears)), Float(g.shown(.tuft)),
+                              Float(g.shown(.antenna)), Float(g.shown(.tail)), creature.pattern.engineID,
+                              Float(0.25 + 0.75 * g.maturity))
     }
 
     private func pushHat(_ engine: OpaquePointer) {

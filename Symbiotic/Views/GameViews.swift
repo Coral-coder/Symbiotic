@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The sheets the home screen can open.
 enum HomeSheet: String, Identifiable {
-    case games, wardrobe, goals
+    case games, wardrobe, goals, growth
     var id: String { rawValue }
 }
 

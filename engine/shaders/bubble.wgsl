@@ -17,7 +17,9 @@ struct B {
   face2: vec4f,     // smile, blush, look x, look y
   wob: vec4f,       // jiggle direction (local), surprise
   face3: vec4f,     // surprise, sad, eager, sour
-  face4: vec4f,     // chew (cheeks puffed), accessory (0 none, 1 sprout, 2 flower, 3 bow, 4 party hat, 5 crown)
+  face4: vec4f,     // chew (cheeks puffed), accessory (0 none, 1 sprout, 2 flower, 3 bow, 4 party hat, 5 crown), size, plump
+  form: vec4f,      // grown features, 0..1: ears, tuft, antenna, tail
+  form2: vec4f,     // pattern (0 none, 1 spots, 2 stripes, 3 clouds, 4 hearts), pattern strength
 }
 @group(1) @binding(0) var<uniform> b: B;
 
@@ -53,13 +55,16 @@ fn sd_leg(p: vec3f, a: vec3f, c: vec3f, ra: f32, rc: f32) -> f32 {
   return length(pa - ba * h) - mix(ra, rc, h);
 }
 
-// returns (distance, how much of this point is leg or foot)
+// a point in the body's own frame: the top lags behind like jelly, and the bottom is a little wider
+fn lagq(p: vec3f) -> vec3f {
+  let up = sat(p.y / b.shape.y + .3);
+  let q = p - vec3f(b.nub.x, 0., b.nub.z) * up * up;
+  return vec3f(q.x * (1. + .05 * q.y / b.shape.y), q.y, q.z * (1. + .05 * q.y / b.shape.y));
+}
 fn body_sd(p: vec3f) -> f32 {
   // a soft pear: a little wider toward the bottom, with a slow jiggle running over the surface
   // the top lags behind the body like jelly (nub.xyz is the lag offset), but stays a round dome
-  let up = sat(p.y / b.shape.y + .3);
-  var q = p - vec3f(b.nub.x, 0., b.nub.z) * up * up;
-  q = vec3f(q.x * (1. + .05 * q.y / b.shape.y), q.y, q.z * (1. + .05 * q.y / b.shape.y));
+  let q = lagq(p);
   var d = sd_ell(q, b.shape.xyz);
   // puffed cheeks while chewing
   if (b.face4.x > .01) {
@@ -67,9 +72,109 @@ fn body_sd(p: vec3f) -> f32 {
     let ck = max(ss(.36, .0, length(nd - normalize(vec3f(.55, -.16, .8)))), ss(.36, .0, length(nd - normalize(vec3f(-.55, -.16, .8)))));
     d -= b.face4.x * .036 * ck;
   }
+  d = grown(q, d);
   let jig = sin(dot(p, b.wob.xyz) * 13. + b.bmax.w) * b.bmin.w;
   d -= jig * .03;
   return d;
+}
+// what care has grown on him, all part of the same jelly: round ears, a tuft or an antenna on top, a little tail
+fn no_hat() -> f32 { return 1. - step(.5, b.face4.y); }
+fn antenna_tip(q: vec3f) -> vec3f {
+  let s = b.face4.z; let r = b.shape.xyz; let an = b.form.z;
+  let sway = vec3f(sin(b.c.w * 1.7) * .03, 0., cos(b.c.w * 1.3) * .02) * s;
+  return vec3f(.03 * s, r.y * .9 + .19 * s * an, .1 * s) + sway * an;
+}
+fn bulb_sd(q: vec3f) -> f32 {
+  let an = b.form.z * no_hat();
+  if (an < .02) { return 1e3; }
+  return length(q - antenna_tip(q)) - .034 * b.face4.z * an;
+}
+fn grown(q: vec3f, d0: f32) -> f32 {
+  var d = d0;
+  let s = b.face4.z; let r = b.shape.xyz;
+  let ears = b.form.x; let tuft = b.form.y * no_hat(); let an = b.form.z * no_hat(); let tail = b.form.w;
+  if (ears > .02) {
+    for (var k = -1.; k < 2.; k += 2.) {
+      let e = vec3f(k * r.x * (.52 + .1 * ears), r.y * (.74 + .14 * ears), -r.z * .08);
+      d = smin(d, sd_ell(q - e, vec3f(.07, .085, .06) * s * ears), .05 * s);
+    }
+  }
+  if (tuft > .02) {
+    let top = vec3f(0., r.y * .86, .02 * s);
+    let tip = top + vec3f(.0, .15, -.06) * s * tuft;
+    d = smin(d, sd_leg(q, top, tip, .055 * s * tuft, .016 * s), .045 * s);
+    let curl = tip + vec3f(0., .0, .03) * s * tuft;
+    d = smin(d, length(q - curl) - .022 * s * tuft, .02 * s);
+  }
+  if (an > .02) {
+    let base = vec3f(0., r.y * .88, .08 * s);
+    d = smin(d, sd_leg(q, base, antenna_tip(q), .022 * s, .011 * s), .03 * s);
+    d = smin(d, bulb_sd(q), .012 * s);
+  }
+  if (tail > .02) {
+    let a = vec3f(0., -r.y * .3, -r.z * .8);
+    let c = vec3f(0., -r.y * .1 + .06 * s * tail, -r.z - .1 * s * tail);
+    d = smin(d, sd_leg(q, a, c, .07 * s * tail, .03 * s * tail), .05 * s);
+  }
+  return d;
+}
+
+// ---------------------------------------------------------------- patterns from his genes
+fn h3(p: vec3f) -> vec3f {
+  var q = fract(p * vec3f(.1031, .1030, .0973));
+  q += dot(q, q.yxz + 33.33);
+  return fract((q.xxy + q.yxx) * q.zyx);
+}
+// nearest of a scatter of points over the body, in body directions (distance, its direction)
+fn cells(n: vec3f, freq: f32) -> vec4f {
+  let p = n * freq; let i = floor(p);
+  var best = vec4f(1e3, 0., 0., 0.);
+  for (var x = -1.; x < 2.; x += 1.) { for (var y = -1.; y < 2.; y += 1.) { for (var z = -1.; z < 2.; z += 1.) {
+    let c = i + vec3f(x, y, z);
+    let pt = c + .15 + .7 * h3(c);
+    let dd = length(p - pt);
+    if (dd < best.x) { best = vec4f(dd, normalize(pt)); }
+  } } }
+  return best;
+}
+fn heart2(q: vec2f) -> f32 {
+  var p = vec2f(abs(q.x), q.y + .45);
+  if (p.y + p.x > 1.) { return length(p - vec2f(.25, .75)) - .3536; }
+  return sqrt(min(dot(p - vec2f(0., 1.), p - vec2f(0., 1.)), dot(p - .5 * max(p.x + p.y, 0.), p - .5 * max(p.x + p.y, 0.)))) * sign(p.x - p.y);
+}
+fn vnoise(p: vec3f) -> f32 {
+  let i = floor(p); let f = fract(p); let u = f * f * (3. - 2. * f);
+  let n = mix(mix(mix(h3(i).x, h3(i + vec3f(1., 0., 0.)).x, u.x), mix(h3(i + vec3f(0., 1., 0.)).x, h3(i + vec3f(1., 1., 0.)).x, u.x), u.y),
+              mix(mix(h3(i + vec3f(0., 0., 1.)).x, h3(i + vec3f(1., 0., 1.)).x, u.x), mix(h3(i + vec3f(0., 1., 1.)).x, h3(i + vec3f(1., 1., 1.)).x, u.x), u.y), u.z);
+  return n;
+}
+// how much of the pattern covers this point (0..1)
+fn pattern_k(lp: vec3f) -> f32 {
+  let kind = u32(b.form2.x + .5); let amt = b.form2.y;
+  if (kind == 0u || amt < .01) { return 0.; }
+  let n = normalize(lp / b.shape.xyz);
+  var k = 0.;
+  if (kind == 1u) { // spots
+    let c = cells(n, 3.2);
+    k = ss(.32, .24, c.x);
+  } else if (kind == 2u) { // soft wavy stripes around him
+    let a = atan2(n.x, n.z);
+    k = ss(.45, .7, sin(a * 5. + n.y * 2.5 + sin(n.y * 6.) * .5));
+    k *= ss(-.95, -.6, n.y) * ss(.98, .7, n.y);
+  } else if (kind == 3u) { // clouds
+    let v = vnoise(n * 2.6 + 3.) * .65 + vnoise(n * 5.7 + 9.) * .35;
+    k = ss(.52, .6, v);
+  } else { // little hearts
+    let c = cells(n, 2.6);
+    if (abs(c.z) < .97) {
+      let f = feat(n, c.yzw);
+      k = ss(.02, -.02, heart2(f.xy * 5.2));
+    }
+  }
+  // keep the face clear: eyes, cheeks and mouth
+  let fd = normalize(lp - vec3f(0., .02, -.02) * b.face4.z);
+  let clear = ss(.5, .75, fd.z) * ss(-.55, -.3, fd.y) * ss(.6, .4, fd.y);
+  return k * amt * (1. - clear);
 }
 fn legs_sd(p: vec3f) -> f32 {
   var d = 1e3;
@@ -309,12 +414,17 @@ struct FO { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 }
   let legk = ss(-.015, .05, db - dl);
   var alb = mix(b.col2.rgb, b.col1.rgb, ss(-b.shape.y * .9, b.shape.y * .8, lp.y));
   alb = mix(alb, b.col3.rgb, legk * .55);
+  // his pattern, in the accent colour, a little deeper than it so it reads on any palette
+  let pk = pattern_k(lp) * (1. - legk);
+  alb = mix(alb, mix(b.col3.rgb, b.col2.rgb * .55, .35), pk * .85);
   var face = paint_face(lp);
   alb = mix(alb, face.col, face.k);
   // a hat or flower: its own colour, no jelly glow through it
   let ac = acc(lp);
   let on_acc = ac.x < jelly(lp);
   if (on_acc) { alb = acc_col(ac.y, lp); face.k = 1.; face.gloss = select(.3, 1.5, ac.y > 8.5); }
+  let on_bulb = bulb_sd(lagq(lp)) < .004 * b.face4.z + .002;
+  if (on_bulb) { alb = mix(b.col3.rgb, vec3f(1., .95, .7), .5); face.gloss = 1.2; }
 
   // light
   let l = g.sun.xyz;
@@ -347,6 +457,8 @@ struct FO { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 }
   col += b.col1.rgb * fres * .35 * (sky + key * .2);
   // a soft glow at night, stronger when happy
   col += b.col1.rgb * b.col1.w * g.sun_col.w * (.25 + .75 * thin) * (1. - face.k);
+  // the antenna's tip glows softly, more at night
+  if (on_bulb) { col += mix(b.col3.rgb, vec3f(1., .9, .6), .5) * (.35 + 1.6 * g.sun_col.w); }
   col = haze(col, wp);
 
   var o: FO;
