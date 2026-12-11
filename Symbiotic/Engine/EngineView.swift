@@ -46,6 +46,15 @@ final class EngineView: UIView {
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
         addGestureRecognizer(pinch)
 
+        // Mouse wheel and trackpad scroll (iPhone app on a Mac, or iPad with a mouse) zoom the camera.
+        // maximumNumberOfTouches = 0 means it only ever sees scroll events, never a finger,
+        // so touch play on the phone is unchanged.
+        let scroll = UIPanGestureRecognizer(target: self, action: #selector(handleScroll(_:)))
+        scroll.allowedScrollTypesMask = .all
+        scroll.maximumNumberOfTouches = 0
+        scroll.cancelsTouchesInView = false
+        addGestureRecognizer(scroll)
+
         NotificationCenter.default.addObserver(
             self, selector: #selector(appDidEnterBackground),
             name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -242,6 +251,21 @@ final class EngineView: UIView {
         }
         if liveTouchCount(event) == 0 {
             multiTouchActive = false
+        }
+    }
+
+    @objc private func handleScroll(_ gesture: UIPanGestureRecognizer) {
+        guard let engine else { return }
+        switch gesture.state {
+        case .began, .changed:
+            let dy = gesture.translation(in: self).y
+            gesture.setTranslation(.zero, in: self)
+            guard dy != 0 else { return }
+            // Scrolling up zooms in, down zooms out; about 2x per 140 points of scroll.
+            let factor = exp(Float(dy) * 0.005)
+            sym_engine_zoom(engine, factor)
+        default:
+            break
         }
     }
 
