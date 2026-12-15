@@ -44,7 +44,15 @@ final class EngineView: UIView {
         inBackground = UIApplication.shared.applicationState == .background
 
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        pinch.delegate = self
         addGestureRecognizer(pinch)
+
+        // Two-finger drag slides the camera across the island (free roam), alongside pinch zoom.
+        let twoFingerPan = UIPanGestureRecognizer(target: self, action: #selector(handleTwoFingerPan(_:)))
+        twoFingerPan.minimumNumberOfTouches = 2
+        twoFingerPan.maximumNumberOfTouches = 2
+        twoFingerPan.delegate = self
+        addGestureRecognizer(twoFingerPan)
 
         // Mouse wheel and trackpad scroll (iPhone app on a Mac, or iPad with a mouse) zoom the camera.
         // maximumNumberOfTouches = 0 means it only ever sees scroll events, never a finger,
@@ -269,6 +277,19 @@ final class EngineView: UIView {
         }
     }
 
+    @objc private func handleTwoFingerPan(_ gesture: UIPanGestureRecognizer) {
+        guard let engine else { return }
+        switch gesture.state {
+        case .began, .changed:
+            let t = gesture.translation(in: self)
+            gesture.setTranslation(.zero, in: self)
+            guard t.x != 0 || t.y != 0 else { return }
+            sym_engine_pan(engine, Float(t.x), Float(t.y))
+        default:
+            break
+        }
+    }
+
     @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
         guard let engine else { return }
         switch gesture.state {
@@ -296,5 +317,13 @@ private final class DisplayLinkProxy: NSObject {
             return
         }
         view.step(link)
+    }
+}
+
+extension EngineView: UIGestureRecognizerDelegate {
+    /// Pinch and two-finger drag work together, so one two-finger gesture can zoom and slide at once.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
     }
 }

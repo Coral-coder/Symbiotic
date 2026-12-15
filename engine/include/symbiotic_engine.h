@@ -33,10 +33,14 @@ void sym_engine_frame(SymEngine *engine, double dt);
 // touch input in view points, origin top left, with the view size in points.
 // phase: 0 began, 1 moved, 2 ended, 3 cancelled. id: a stable id per finger.
 // One finger: drag on Bubble pets, drag elsewhere orbits the camera, a tap on the ground calls
-// Bubble over, a tap on Bubble pokes it. Two fingers: ignored here (use sym_engine_zoom).
+// Bubble over, a tap on Bubble pokes it. Two fingers: ignored here (use sym_engine_zoom and sym_engine_pan).
 void sym_engine_touch(SymEngine *engine, int32_t phase, int64_t id, float x, float y, float view_w, float view_h);
 // pinch zoom: factor > 1 zooms in (pass the gesture's incremental scale).
 void sym_engine_zoom(SymEngine *engine, float factor);
+// his home: on = 1 for the little cave, 0 for the nest.
+void sym_engine_set_cave(SymEngine *engine, int32_t on);
+// two-finger drag: free-roam the camera across the island; dx, dy are the drag's incremental movement in view points.
+void sym_engine_pan(SymEngine *engine, float dx, float dy);
 // Clear view: 1 hides trees, bushes and rocks between the camera and Bubble while zoomed in (default on), 0 shows them.
 void sym_engine_set_clear_view(SymEngine *engine, int32_t on);
 

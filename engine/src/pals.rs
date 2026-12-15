@@ -24,6 +24,8 @@ pub struct Pal {
     pub hues: [f32; 3], pub size: f32, pub plump: f32, pub form: [f32; 4], pub pattern: [f32; 2],
     pub pos: V3, pub yaw: f32, pub vel: V3, pub speed: f32,
     pub feet: [Foot; 4], last_pair: usize,
+    /// tilt with the hill, like the main blob: the ground's up (smoothed) and the body tilt it gives
+    pub ground_up: V3, pub slope_tilt: [f32; 2],
     pub sq: f32, sq_v: f32, pub body_h: f32, body_hv: f32, pub hop_y: f32, hop_v: f32,
     pub nub: V3, nub_v: V3, prev_vel: V3, pub wob: f32, pub wob_ph: f32, pub wob_dir: V3,
     pub blink: f32, next_blink: f32, pub look: [f32; 2], pub look_target: V3,
@@ -43,6 +45,7 @@ impl Pal {
         Pal {
             kind, hues: [20.0, 350.0, 190.0], size: 0.9, plump: 0.0, form: [0.0; 4], pattern: [0.0; 2],
             pos: at, yaw, vel: [0.0; 3], speed: 0.0, feet: [Foot::default(); 4], last_pair: 0,
+            ground_up: [0.0, 1.0, 0.0], slope_tilt: [0.0; 2],
             sq: 1.0, sq_v: 0.0, body_h: stand(0.9, 0.0), body_hv: 0.0, hop_y: 0.0, hop_v: 0.0,
             nub: [0.0; 3], nub_v: [0.0; 3], prev_vel: [0.0; 3], wob: 0.0, wob_ph: 0.0, wob_dir: [0.0, 1.0, 0.0],
             blink: 0.0, next_blink: 1.5, look: [0.0; 2], look_target: add(at, [0.0, 0.4, 2.0]),
@@ -67,16 +70,18 @@ impl Pal {
             let rock = (self.wob_ph * 0.55).sin() * 0.22 * self.hatch * self.hatch;
             return q_mul(q_yaw(self.yaw), q_axis([0.0, 0.0, 1.0], rock));
         }
-        q_yaw(self.yaw)
+        tilt_q(self.yaw, self.slope_tilt)
     }
     fn ideal_foot(&self, w: &World, k: usize, lead: f32) -> V3 {
         let hp = self.hip(k);
-        let off = add(mul(self.right(), hp[0] * 1.45), mul(self.fwd(), hp[2] * 1.35));
-        let mut p = add(add(self.pos, off), mul(self.vel, lead));
+        // legs straight out of the tilted body, square to the slope, so none of them stretches downhill
+        let off = q_rot(tilt_q(self.yaw, self.slope_tilt), [hp[0] * 1.45, -stand(self.size, self.plump), hp[2] * 1.35]);
+        let mut p = add(add(self.pos, [off[0], 0.0, off[2]]), mul(self.vel, lead));
         p[1] = w.floor(p[0], p[2]).max(w.water_at(p[0], p[2]).unwrap_or(-99.0));
         p
     }
     pub fn reset_feet(&mut self, w: &World) {
+        if !self.is_egg() && self.mode != PalMode::Sleep { self.ground_up = ground_up(w, self.pos[0], self.pos[2], 0.3 * self.size.max(0.5)); self.slope_tilt = tilt_to(self.ground_up, self.yaw); }
         for k in 0..4 { let f = self.ideal_foot(w, k, 0.0); self.feet[k] = Foot { pos: f, from: f, to: f, t: 1.0, swing: false, dur: 0.2 }; }
         self.body_h = if self.is_egg() { self.radii()[1] * 0.92 } else { stand(self.size, self.plump) };
     }
@@ -98,14 +103,23 @@ impl Pal {
 /// a spot beside the nest for a pal to sleep or rest at
 pub fn nest_side(w: &World, side: f32) -> V3 {
     let a = side * 1.9 + 0.6;
-    let mut p = [w.nest[0] + a.cos() * 1.25, 0.0, w.nest[2] + a.sin() * 1.25];
-    if !w.walkable(p[0], p[2]) { p = [w.nest[0] - a.cos() * 1.25, 0.0, w.nest[2] - a.sin() * 1.25]; }
+    // beside the cave's walls when that is his home
+    let r = if w.cave { crate::world::CAVE_RO + 0.5 } else { 1.25 };
+    let mut p = [w.nest[0] + a.cos() * r, 0.0, w.nest[2] + a.sin() * r];
+    if !w.walkable(p[0], p[2]) { p = [w.nest[0] - a.cos() * r, 0.0, w.nest[2] - a.sin() * r]; }
     p[1] = w.height(p[0], p[2]);
     p
 }
 
-/// a spot for an egg: in a soft hollow just outside the nest's rim
+/// a spot for an egg: in a soft hollow just outside the nest's rim (with the cave, inside it beside the bed, away
+/// from the doorway)
 pub fn egg_spot(w: &World, k: usize) -> V3 {
+    if w.cave {
+        let d = w.cave_door; let back = d[2].atan2(d[0]) + PI;
+        let a = back + (k as f32 - 1.0) * 0.75;
+        let p = [w.nest[0] + a.cos() * 0.92, 0.0, w.nest[2] + a.sin() * 0.92];
+        return [p[0], w.floor(p[0], p[2]), p[2]];
+    }
     for t in 0..8 {
         let a = 2.4 + k as f32 * 0.55 + t as f32 * 0.8;
         let p = [w.nest[0] + a.cos() * 1.05, 0.0, w.nest[2] + a.sin() * 1.05];
@@ -445,15 +459,16 @@ fn springs(w: &World, p: &mut Pal, dt: f32) {
     rest += (p.wob_ph * if p.mode == PalMode::Sleep { 0.08 } else { 0.14 }).sin() * 0.018;
     p.sq_v += ((rest - p.sq) * 180.0 - p.sq_v * 9.0) * dt;
     p.sq += p.sq_v * dt; p.sq = clamp(p.sq, 0.55, 1.5);
-    let planted: Vec<f32> = p.feet.iter().filter(|f| !f.swing).map(|f| f.pos[1]).collect();
+    // tilt with the hill (eggs and sleepers stay level)
+    let gn = if p.is_egg() || p.mode == PalMode::Sleep { [0.0, 1.0, 0.0] } else { ground_up(w, p.pos[0], p.pos[2], 0.3 * p.size.max(0.5)) };
+    p.ground_up = norm(lerp3(p.ground_up, gn, damp(6.0, dt)));
+    p.slope_tilt = tilt_to(p.ground_up, p.yaw);
+    let up = q_rot(tilt_q(p.yaw, p.slope_tilt), [0.0, 1.0, 0.0]);
+    let planted: Vec<V3> = if p.mode == PalMode::Sleep { Vec::new() } else { p.feet.iter().filter(|f| !f.swing).map(|f| f.pos).collect() };
     let under = w.floor(p.pos[0], p.pos[2]);
-    let ground = if planted.is_empty() || p.mode == PalMode::Sleep { under } else {
-        let avg = planted.iter().sum::<f32>() / planted.len() as f32;
-        let lo = planted.iter().cloned().fold(f32::MAX, f32::min);
-        mix(mix(avg, lo, 0.65), under, 0.3)
-    };
     let bob = if p.speed > 0.05 { (p.wob_ph * 0.75 * p.speed.min(2.0)).sin().abs() * 0.025 * p.speed.min(1.5) } else { 0.0 };
-    let target_h = (ground - p.pos[1]) + stnd * (0.5 + 0.5 * p.sq) + bob;
+    let reach = stnd * (0.5 + 0.5 * p.sq) + bob;
+    let target_h = centre_over_feet(&planted, up, p.pos[0], p.pos[2], under, reach).max(under - 0.03 + reach) - p.pos[1];
     p.body_hv += ((target_h - p.body_h) * 120.0 - p.body_hv * 14.0) * dt;
     p.body_h += p.body_hv * dt;
     if p.hop_v > 0.0 || p.hop_y > 0.0 {

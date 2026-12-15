@@ -188,7 +188,8 @@ pub fn pine(m: &mut MeshB, rng: &mut Rng) {
     let col0 = green(rng, [0.04, 0.14, 0.08], 0.15);
     for k in 0..tiers {
         let t = k as f32 / tiers as f32;
-        let y0 = 0.9 + t * (h - 1.3);
+        // the lowest tier starts high enough that its drooping frond tips clear a grown blob walking under it
+        let y0 = 1.6 + t * (h - 2.0);
         let r = mix(2.2, 0.35, t.powf(0.9)) * rng.r(0.9, 1.1);
         let th = mix(1.3, 0.8, t);
         let seg = 28; let v0 = m.v.len(); let i0 = m.i.len();
@@ -219,7 +220,7 @@ pub fn pine(m: &mut MeshB, rng: &mut Rng) {
     }
     // a few bare twigs poking out low on the trunk
     for _ in 0..4 {
-        let a = rng.r(0.0, TAU); let y = rng.r(0.6, 1.4);
+        let a = rng.r(0.0, TAU); let y = rng.r(1.2, 1.6);
         let from = [0.0, y, 0.0]; let to = [a.cos() * rng.r(0.4, 0.8), y + rng.r(-0.1, 0.2), a.sin() * rng.r(0.4, 0.8)];
         tube(m, &[(from, 0.035), (to, 0.012)], 4, mat::BARK, false, &bark, &windw);
     }
@@ -491,6 +492,71 @@ pub fn nest(m: &mut MeshB, rng: &mut Rng) {
     let c = m.vert([0.0, 0.1, 0.0], [0.0, 1.0, 0.0], [0.1, 0.24, 0.06], mat::FOLIAGE, 0.0);
     let ring: Vec<u32> = (0..=24).map(|s| { let a = s as f32 / 24.0 * TAU; m.vert([a.cos() * 0.72, 0.16, a.sin() * 0.72], [0.0, 1.0, 0.0], [0.08, 0.2, 0.05], mat::FOLIAGE, 0.0) }).collect();
     for s in 0..24 { m.tri(c, ring[s + 1], ring[s]); }
+    m.smooth(v1, i1);
+}
+
+/// Bubble's cave: a small mossy dome of rock with an arched doorway (local +z) framed by boulders, over a moss bed.
+/// Sizes match the walls in world.rs (CAVE_RI, CAVE_RO, CAVE_DH, CAVE_DOOR_H).
+pub fn cave(m: &mut MeshB, rng: &mut Rng) {
+    use crate::world::{CAVE_DH, CAVE_DOOR_H, CAVE_RI, CAVE_RO};
+    let seed = rng.next_u32();
+    let base = [0.31, 0.29, 0.26];
+    let moss = [0.14, 0.26, 0.08];
+    // the doorway: an arch, as high as CAVE_DOOR_H in the middle, down to the ground at the posts
+    let arch = |a: f32| { let k = a / CAVE_DH; if k.abs() >= 1.0 { 0.0 } else { CAVE_DOOR_H * (1.0 - k * k).sqrt() } };
+    let (segu, segv) = (56usize, 14usize);
+    // two shells: the outside (rough, mossy on top) and the inside (smoother, darker)
+    for (rr, hh, inside) in [(CAVE_RO, 1.35f32, false), (CAVE_RI, 1.12, true)] {
+        let v0 = m.v.len(); let i0 = m.i.len();
+        let pos = |u: usize, v: usize| -> V3 {
+            let a = u as f32 / segu as f32 * TAU - PI; let b = v as f32 / segv as f32 * (PI * 0.5);
+            let n = fbm3(a.cos() * 2.2, a.sin() * 2.2, b * 2.0, 4, seed + if inside { 7 } else { 0 }) - 0.5;
+            // the base flares a little into the ground; the top is a lumpy dome
+            let k = 1.0 + if inside { 0.06 } else { 0.14 } * n * (b.cos() * 0.6 + 0.4);
+            let flare = if inside { 1.0 } else { 1.0 + 0.08 * (1.0 - b / (PI * 0.5)).powi(3) };
+            [a.sin() * b.cos() * rr * k * flare, b.sin() * hh * k - 0.06, a.cos() * b.cos() * rr * k * flare]
+        };
+        for u in 0..=segu { for v in 0..=segv {
+            let p = pos(u, v);
+            let up = sat((p[1] / hh - 0.45) * 2.5);
+            let n = fbm3(p[0] * 3.0, p[1] * 3.0, p[2] * 3.0, 3, seed + 3);
+            let c = if inside { mul(base, 0.42 + 0.25 * n) } else { lerp3(mul(base, 0.75 + 0.5 * n), mul(moss, 0.8 + 0.5 * n), up * sstep(0.45, 0.6, n)) };
+            m.vert(p, [0.0, 1.0, 0.0], c, mat::ROCK, 0.0);
+        } }
+        let row = (segv + 1) as u32;
+        for u in 0..segu { for v in 0..segv {
+            // leave the doorway open
+            let a = (u as f32 + 0.5) / segu as f32 * TAU - PI;
+            let pc = pos(u, v); let pt = pos(u, v + 1);
+            if a.abs() < CAVE_DH && (pc[1] + pt[1]) * 0.5 < arch(a) + 0.05 { continue; }
+            let q = v0 as u32 + u as u32 * row + v as u32;
+            // normals out of the rock: outward on the outside shell, inward on the inside one
+            if inside { m.quad(q, q + 1, q + row + 1, q + row); } else { m.quad(q, q + row, q + row + 1, q + 1); }
+        } }
+        m.smooth(v0, i0);
+    }
+    // boulders framing the doorway (they also cover the cut edge of the two shells)
+    let rm = (CAVE_RI + CAVE_RO) * 0.5;
+    let mut br = Rng::new(seed as u64 ^ 0xCA7E);
+    for t in 0..=10 {
+        let a = -CAVE_DH * 1.06 + t as f32 / 10.0 * CAVE_DH * 2.12;
+        let k = a / (CAVE_DH * 1.06);
+        let y = CAVE_DOOR_H * 1.04 * (1.0 - k * k).max(0.0).sqrt();
+        let big = if t == 0 || t == 10 { 1.35 } else { 1.0 };
+        let c = [a.sin() * rm, y + if big > 1.0 { 0.12 } else { 0.0 }, a.cos() * rm];
+        let rad = [br.r(0.17, 0.23) * big, br.r(0.14, 0.2) * big, br.r(0.17, 0.24) * big];
+        let s2 = br.next_u32();
+        let tone = br.r(0.8, 1.1);
+        blob(m, 2, c, rad, mat::ROCK, &|d| 0.85 + 0.3 * fbm3(d[0] * 2.0, d[1] * 2.0, d[2] * 2.0, 3, s2),
+            &|w, d| { let n = fbm3(w[0] * 4.0, w[1] * 4.0, w[2] * 4.0, 3, s2 + 1); if d[1] > 0.55 && n > 0.5 { mul(moss, 0.9 + 0.4 * n) } else { mul(base, tone * (0.7 + 0.5 * n)) } }, &|_| 0.0);
+    }
+    // the moss bed inside
+    let v1 = m.v.len(); let i1 = m.i.len();
+    let c = m.vert([0.0, 0.11, 0.0], [0.0, 1.0, 0.0], [0.1, 0.24, 0.06], mat::FOLIAGE, 0.0);
+    let ring: Vec<u32> = (0..=24).map(|s| { let a = s as f32 / 24.0 * TAU; m.vert([a.cos() * 0.72, 0.17, a.sin() * 0.72], [0.0, 1.0, 0.0], [0.08, 0.2, 0.05], mat::FOLIAGE, 0.0) }).collect();
+    for s in 0..24 { m.tri(c, ring[s + 1], ring[s]); }
+    let rim: Vec<u32> = (0..=24).map(|s| { let a = s as f32 / 24.0 * TAU; m.vert([a.cos() * 0.84, 0.06, a.sin() * 0.84], [0.0, 1.0, 0.0], [0.07, 0.16, 0.04], mat::FOLIAGE, 0.0) }).collect();
+    for s in 0..24 { m.quad(ring[s], ring[s + 1], rim[s + 1], rim[s]); }
     m.smooth(v1, i1);
 }
 

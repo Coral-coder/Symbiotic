@@ -58,6 +58,41 @@ pub fn radii(size: f32, plump: f32) -> V3 { [0.36 * size * (1.0 + 0.14 * plump),
 pub fn hip(k: usize, size: f32, plump: f32) -> V3 { let w = 1.0 + 0.1 * plump; [HIPS[k][0] * size * w, HIPS[k][1] * size, HIPS[k][2] * size * w] }
 /// how high a blob's centre stands over its feet
 pub fn stand(size: f32, plump: f32) -> f32 { STAND * size * (1.0 - 0.04 * plump) }
+/// steepest a blob tilts with the ground (radians); the walkable limit is a little steeper than this
+pub const MAX_TILT: f32 = 0.8;
+/// the ground's up direction across a blob's footprint, from what its feet stand on (ground, the nest's bed and
+/// rim, water), measured at about the reach of its feet so bumps smaller than it don't rock it
+pub fn ground_up(w: &World, x: f32, z: f32, r: f32) -> V3 {
+    let f = |x: f32, z: f32| w.floor(x, z).max(w.water_at(x, z).unwrap_or(-99.0));
+    norm([f(x - r, z) - f(x + r, z), 2.0 * r, f(x, z - r) - f(x, z + r)])
+}
+/// the body tilt (side, nose) that stands a blob facing `yaw` with its up along `n`, exactly (not a small-angle
+/// guess), limited to MAX_TILT
+pub fn tilt_to(n: V3, yaw: f32) -> [f32; 2] {
+    let right = [yaw.cos(), 0.0, -yaw.sin()];
+    let fwd = [yaw.sin(), 0.0, yaw.cos()];
+    let nr = dot(n, right).clamp(-0.99, 0.99);
+    let nf = (dot(n, fwd) / (1.0 - nr * nr).sqrt()).clamp(-0.99, 0.99);
+    [nr.asin().clamp(-MAX_TILT, MAX_TILT), nf.asin().clamp(-MAX_TILT, MAX_TILT)]
+}
+/// a blob's turn: face `yaw`, then tip the nose (t[1]) and the side (t[0]); tilt_to's angles put its up on the normal
+pub fn tilt_q(yaw: f32, t: [f32; 2]) -> Q { q_mul(q_yaw(yaw), q_mul(q_axis([1.0, 0.0, 0.0], t[1]), q_axis([0.0, 0.0, 1.0], -t[0]))) }
+/// how high a body centre sits over (x, z) so its own up axis reaches `reach` down to the plane its planted feet
+/// stand on (tilted with the hill). The plane is pulled a little toward the lowest foot so a nub over a dip still
+/// touches. With no foot down, the plane through the ground right under it.
+pub fn centre_over_feet(planted: &[V3], up: V3, x: f32, z: f32, under: f32, reach: f32) -> f32 {
+    let uy = up[1].max(0.3);
+    let flat = under + reach / uy;
+    if planted.is_empty() { return flat; }
+    let n = planted.len() as f32;
+    let mut c = [0.0f32; 3];
+    for p in planted { c = add(c, *p); }
+    c = mul(c, 1.0 / n);
+    let lowest = planted.iter().map(|p| dot(sub(*p, c), up)).fold(0.0f32, f32::min);
+    let c = add(c, mul(up, lowest * 0.6));
+    let y = c[1] + (reach - (x - c[0]) * up[0] - (z - c[2]) * up[2]) / uy;
+    mix(y, flat, 0.2)
+}
 
 /// one blob, ready to draw: the main blob or a pal
 pub struct Pose {
@@ -72,7 +107,7 @@ pub struct Pose {
 pub struct Foot { pub pos: V3, pub from: V3, pub to: V3, pub t: f32, pub swing: bool, pub dur: f32 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Mode { Idle, Wander, GoTo, Food, Eat, Ball, ToBed, Sleep, Wake, Hop }
+pub enum Mode { Idle, Wander, GoTo, Food, Eat, Ball, ToBed, Sleep, Wake, Hop, Romp }
 
 #[derive(Clone, Copy)]
 pub struct Particle { pub p: V3, pub v: V3, pub life: f32, pub max: f32, pub size: f32, pub kind: u32, pub col: V3, pub spin: f32 }
@@ -102,9 +137,12 @@ pub struct Game {
     pub mode: Mode, mode_t: f32, target: V3, has_target: bool,
     pub sq: f32, sq_v: f32,
     pub lean: [f32; 2], lean_v: [f32; 2],
-    /// a little of the hill's slope, so on a hillside he stands like something standing on a hill
+    /// the hill's slope in his own frame (side, front): his body tilts with the ground under him, so on a
+    /// hillside all four nubs reach the same short way down instead of the downhill ones stretching
     pub slope_tilt: [f32; 2],
-    /// his weight shifts uphill on a slope (world offset of the body over his feet)
+    /// the ground's up direction under him, smoothed in world space (so turning on a hill doesn't wobble the tilt)
+    pub ground_up: V3,
+    /// world offset of the body over his feet (kept at zero: with the body tilted to the hill there is no shift)
     pub cog: V3,
     /// walking pace: 1 for an amble, more for a curious trot
     trot: f32,
@@ -136,6 +174,12 @@ pub struct Game {
     // things
     pub berry: Option<(V3, V3, f32)>,
     pub ball: Option<(V3, V3, Q, f32)>, kicks: u32,
+    /// playing with the ball on his own (no player game): kicks then don't count as a played game
+    solo_ball: bool, kick_goal: u32,
+    /// a romp (zoomies): galloping about in bounds, with big leaps now and then and play bows between dashes
+    romp_bow: f32, romp_jump: f32,
+    /// a planned way past the cave (its turning points, the next one, what it leads to, when to plan again)
+    path: Vec<V3>, path_i: usize, path_goal: V3, path_t: f32,
     pub particles: Vec<Particle>,
     pub critters: Vec<Critter>,
     pub ripples: Vec<(f32, f32, f32, f32)>,
@@ -146,6 +190,9 @@ pub struct Game {
     pub events: u32,
     // camera
     pub cam_yaw: f32, pub cam_pitch: f32, pub cam_dist: f32, pub focus: V3, cam_idle: f32,
+    /// free roam: how far a two-finger drag has slid the camera's look point away from Bubble (or the hide-and-seek
+    /// spot), across the ground
+    pub cam_pan: V3,
     /// Clear view: nothing tall is drawn between the camera and Bubble (only while zoomed in to CLEAR_VIEW_DIST)
     pub clear_view: bool,
     touch: Option<Touch>,
@@ -161,7 +208,7 @@ impl Game {
         let mut g = Game {
             t: 0.0, rng: CRng::new(rng), pos, yaw, vel: [0.0; 3], speed: 0.0, feet: [Foot::default(); 4], last_pair: 0,
             mode: Mode::Idle, mode_t: 1.5, target: pos, has_target: false,
-            sq: 1.0, sq_v: 0.0, lean: [0.0; 2], lean_v: [0.0; 2], slope_tilt: [0.0; 2], cog: [0.0; 3], trot: 1.0, sniff_t: 0.0, sniff_at: [0.0; 3], nod: 0.0, lift: 0.0, nub: [0.0; 3], nub_v: [0.0; 3], prev_vel: [0.0; 3], wob: 0.0, wob_ph: 0.0, wob_dir: [0.0, 1.0, 0.0],
+            sq: 1.0, sq_v: 0.0, lean: [0.0; 2], lean_v: [0.0; 2], slope_tilt: [0.0; 2], ground_up: [0.0, 1.0, 0.0], cog: [0.0; 3], trot: 1.0, sniff_t: 0.0, sniff_at: [0.0; 3], nod: 0.0, lift: 0.0, nub: [0.0; 3], nub_v: [0.0; 3], prev_vel: [0.0; 3], wob: 0.0, wob_ph: 0.0, wob_dir: [0.0, 1.0, 0.0],
             body_h: STAND, body_hv: 0.0, hop_y: 0.0, hop_v: 0.0,
             blink: 0.0, next_blink: 2.0, look: [0.0; 2], look_target: [0.0; 3],
             happy_eyes: 0.0, mouth_open: 0.0, smile: 0.6, blush: 0.0, sleep_k: 0.0, surprise: 0.0,
@@ -171,9 +218,9 @@ impl Game {
             spawn_t: 0.0, rush: vec![], arena: pos,
             seek_round: 0, seek_phase: 0, seek_t: 0.0, seek_misses: 0, hide: None, next_hint: 0.0,
             accessory: 0, pals: Default::default(), pal_touched: -1, size: 1.0, plump: 0.0, form: [0.0; 4], pattern: [0.0; 2],
-            berry: None, ball: None, kicks: 0, particles: vec![], critters: vec![], ripples: vec![], tap_mark: None,
+            berry: None, ball: None, kicks: 0, solo_ball: false, kick_goal: 6, romp_bow: 0.0, romp_jump: 0.0, path: vec![], path_i: 0, path_goal: [0.0; 3], path_t: 0.0, particles: vec![], critters: vec![], ripples: vec![], tap_mark: None,
             hunger: 0.8, energy: 0.8, happiness: 0.8, hour: 13.0, events: 0,
-            cam_yaw: yaw + PI + 0.5, cam_pitch: 0.38, cam_dist: 7.0, focus: add(pos, [0.0, 0.5, 0.0]), cam_idle: 0.0, clear_view: true,
+            cam_yaw: yaw + PI + 0.5, cam_pitch: 0.38, cam_dist: 7.0, focus: add(pos, [0.0, 0.5, 0.0]), cam_idle: 0.0, cam_pan: [0.0; 3], clear_view: true,
             touch: None, view_w: 390.0, view_h: 844.0,
             cam: Cam { eye: [0.0; 3], at: [0.0; 3], fov: 0.9, aspect, view: [0.0; 16], proj: [0.0; 16], vp: [0.0; 16] },
         };
@@ -196,8 +243,7 @@ impl Game {
     }
 
     fn body_q(&self) -> Q {
-        let (lx, lz) = (self.lean[0] + self.slope_tilt[0], self.lean[1] + self.slope_tilt[1] + self.nod);
-        q_mul(q_yaw(self.yaw), q_mul(q_axis([1.0, 0.0, 0.0], lz), q_axis([0.0, 0.0, 1.0], -lx)))
+        tilt_q(self.yaw, [self.lean[0] + self.slope_tilt[0], self.lean[1] + self.slope_tilt[1] + self.nod])
     }
     pub fn fwd(&self) -> V3 { [self.yaw.sin(), 0.0, self.yaw.cos()] }
     pub fn right(&self) -> V3 { [self.yaw.cos(), 0.0, -self.yaw.sin()] }
@@ -234,10 +280,9 @@ impl Game {
         let hp = self.hip(k);
         // feet sit right at the rim of the blob so only their tips peek out
         let splay = 1.45;
-        // the leg points out of the body as it is tilted on the hill, so the foot lands where that leg points,
-        // under his shifted weight: the downhill legs reach out, the uphill legs tuck in
-        let (lx, lz) = (self.slope_tilt[0], self.slope_tilt[1]);
-        let q = q_mul(q_yaw(self.yaw), q_mul(q_axis([1.0, 0.0, 0.0], lz), q_axis([0.0, 0.0, 1.0], -lx)));
+        // the body is tilted with the hill, so each leg points straight down out of it, square to the slope,
+        // and the foot lands where that leg points: all four nubs reach the same short way
+        let q = tilt_q(self.yaw, self.slope_tilt);
         let off = q_rot(q, [hp[0] * splay, -self.stand(), hp[2] * 1.35]);
         let off = [off[0] + self.cog[0], 0.0, off[2] + self.cog[2]];
         let mut p = add(add(self.pos, off), mul(self.vel, lead));
@@ -246,6 +291,8 @@ impl Game {
     }
     /// plant all four feet under him at once (after he is moved)
     pub fn reset_feet(&mut self, w: &World) {
+        // moved: take the new ground's tilt at once so the feet plant square to it
+        if self.mode != Mode::Sleep { self.ground_up = ground_up(w, self.pos[0], self.pos[2], 0.3 * self.size.max(0.5)); self.slope_tilt = tilt_to(self.ground_up, self.yaw); }
         for k in 0..4 { let f = self.ideal_foot(w, k, 0.0); self.feet[k] = Foot { pos: f, from: f, to: f, t: 1.0, swing: false, dur: 0.2 }; }
     }
 
@@ -290,6 +337,17 @@ impl Game {
             }
             _ => { self.touch = None; self.pet_hand = None; }
         }
+    }
+    /// two-finger drag: slide the camera across the island, the ground following the fingers
+    pub fn pan(&mut self, dx: f32, dy: f32) {
+        if !(dx.is_finite() && dy.is_finite()) { return; }
+        // ground distance per screen point at the look point, a little more when looking across the ground
+        let per = self.cam_dist * 2.0 * (self.cam.fov * 0.5).tan() / self.view_h.max(1.0);
+        let (s, c) = self.cam_yaw.sin_cos();
+        let right = [c, 0.0, -s]; let fwd = [-s, 0.0, -c];
+        let depth = 1.0 / self.cam_pitch.sin().max(0.35);
+        self.cam_pan = add(self.cam_pan, add(mul(right, -dx * per), mul(fwd, dy * per * depth)));
+        self.cam_idle = 0.0;
     }
     pub fn zoom(&mut self, f: f32) { if f > 0.0 { self.cam_dist = clamp(self.cam_dist / f, CAM_MIN, CAM_MAX); self.cam_idle = 0.0; } }
 
@@ -368,8 +426,8 @@ impl Game {
                 let start = add(add(self.pos, mul(to_cam, 2.2)), [0.0, 1.8, 0.0]);
                 let v = add(mul(to_cam, -2.2), add(mul(side, self.rng.r(-1.2, 1.2)), [0.0, 2.0, 0.0]));
                 self.ball = Some((add(start, mul(side, 0.3)), v, [0.0, 0.0, 0.0, 1.0], 0.0));
-                self.kicks = 0;
-                self.set_mode(Mode::Ball, 28.0);
+                self.kicks = 0; self.solo_ball = false; self.kick_goal = 6 + self.rng.i(5) as u32;
+                self.set_mode(Mode::Ball, 40.0);
                 self.surprise = 0.5;
             }
             3 => { // rest: walk home and curl up
@@ -517,7 +575,7 @@ impl Game {
         self.pos = spot; self.vel = [0.0; 3]; self.speed = 0.0;
         let fx = sub(self.arena, spot);
         self.yaw = fx[0].atan2(fx[2]);
-        for k in 0..4 { let f = self.ideal_foot(w, k, 0.0); self.feet[k] = Foot { pos: f, from: f, to: f, t: 1.0, swing: false, dur: 0.2 }; }
+        self.reset_feet(w);
         self.body_h = self.stand(); self.body_hv = 0.0; self.hop_y = 0.0; self.hop_v = 0.0;
         self.look_target = add(self.arena, [0.0, 0.5, 0.0]);
         self.next_hint = 11.0;
@@ -641,13 +699,19 @@ impl Game {
                 self.has_target = false;
                 if self.mode_t <= 0.0 && self.pet_t <= 0.0 && self.play == Play::None {
                     let r = self.rng.f();
-                    if self.happiness > 0.65 && r < 0.14 && !sleepy { self.set_mode(Mode::Hop, 1.2); self.hop(3.6); }
+                    if self.happiness > 0.65 && r < 0.1 && !sleepy { self.set_mode(Mode::Hop, 1.2); self.hop(3.6); }
+                    else if r < 0.22 && !sleepy && self.happiness > 0.5 && self.energy > 0.45 { self.start_romp(w); }
                     else if r < 0.3 && !sleepy {
                         // sniff the ground just ahead
                         let a = self.yaw + self.rng.r(-0.7, 0.7);
                         self.sniff_at = [self.pos[0] + a.sin() * 0.7, w.height(self.pos[0] + a.sin() * 0.7, self.pos[2] + a.cos() * 0.7) + 0.05, self.pos[2] + a.cos() * 0.7];
                         self.sniff_t = self.rng.r(1.6, 2.6);
                         self.set_mode(Mode::Idle, self.sniff_t + self.rng.r(0.3, 1.0));
+                    }
+                    else if r < 0.5 && !sleepy && self.energy > 0.3 && self.ball_near(w, 20.0) {
+                        // the ball is lying about: he goes and plays with it on his own
+                        self.kicks = 0; self.solo_ball = true; self.kick_goal = 3 + self.rng.i(5) as u32;
+                        self.set_mode(Mode::Ball, 30.0); self.surprise = self.surprise.max(0.3);
                     }
                     else { self.pick_wander(w); }
                 }
@@ -659,6 +723,31 @@ impl Game {
                 }
             }
             Mode::Hop => { if self.mode_t <= 0.0 { self.set_mode(Mode::Idle, self.rng.r(1.0, 3.0)); } }
+            Mode::Romp => {
+                if self.romp_bow > 0.0 {
+                    // play bow: front down, bottom up, a wiggle, then off again
+                    self.romp_bow -= dt; self.has_target = false;
+                    if self.rng.chance(dt * 6.0) { self.wob = self.wob.max(0.3); }
+                    if self.romp_bow <= 0.0 { self.romp_dash(w); self.hop(3.0); }
+                } else {
+                    let arrived = len2(self.target[0] - self.pos[0], self.target[2] - self.pos[2]) < 0.7;
+                    if !self.has_target || arrived {
+                        if arrived && self.rng.chance(0.35) { self.romp_bow = self.rng.r(0.7, 1.1); self.vel = mul(self.vel, 0.3); self.sq_v -= 2.0; }
+                        else { self.romp_dash(w); }
+                    }
+                    // the gallop: at a run he goes in low bounds, and now and then takes a big leap
+                    self.romp_jump -= dt;
+                    if self.speed > 2.0 && self.hop_y <= 0.001 && self.hop_v == 0.0 {
+                        if self.romp_jump <= 0.0 {
+                            self.hop(4.4); self.romp_jump = self.rng.r(1.8, 3.6);
+                            let c = self.body_center();
+                            for _ in 0..4 { self.spawn(P_SPARK, add(c, [0.0, -0.2, 0.0]), [self.rng.r(-0.6, 0.6), self.rng.r(0.3, 0.9), self.rng.r(-0.6, 0.6)], 0.6, 0.07, [1.0, 0.95, 0.75]); }
+                        } else { self.hop(1.6); }
+                    }
+                }
+                self.happy_eyes = self.happy_eyes.max(0.6);
+                if self.mode_t <= 0.0 { self.has_target = false; self.romp_bow = 0.0; self.set_mode(Mode::Hop, 1.2); self.hop(3.4); }
+            }
             Mode::Wander | Mode::GoTo => {
                 if !self.has_target || self.mode_t <= 0.0 || len2(self.target[0] - self.pos[0], self.target[2] - self.pos[2]) < 0.35 {
                     let arrived = self.has_target;
@@ -708,15 +797,22 @@ impl Game {
                     let d = len2(bp[0] - self.pos[0], bp[2] - self.pos[2]);
                     let settled = len(bv) < 3.0;
                     if settled { self.target = [bp[0], 0.0, bp[2]]; self.has_target = true; } else { self.has_target = false; }
-                    if d < 0.62 && bp[1] - w.height(bp[0], bp[2]) < 0.45 {
-                        // kick it on, away from Bubble, a little upward
-                        let dir = norm([bp[0] - self.pos[0], 0.0, bp[2] - self.pos[2]]);
+                    // a ball on ground he won't step onto (the pond's edge) he reaches for with a nub
+                    let reach = if w.ground_ok(bp[0], bp[2]) { 0.62 } else { 1.0 };
+                    if d < reach && bp[1] - w.height(bp[0], bp[2]) < 0.45 {
+                        // kick it on, away from Bubble, a little upward, and away from the pond when it is close
+                        let mut dir = norm([bp[0] - self.pos[0], 0.0, bp[2] - self.pos[2]]);
+                        let to_pond = [w.pond_c[0] - bp[0], 0.0, w.pond_c[1] - bp[2]];
+                        if len(to_pond) < w.pond_r * 2.0 && dot(dir, norm(to_pond)) > -0.2 { dir = norm(sub(dir, mul(norm(to_pond), 1.4))); }
                         let side = [-dir[2], 0.0, dir[0]];
-                        let kick = add(add(mul(dir, self.rng.r(2.8, 4.2)), mul(side, self.rng.r(-1.2, 1.2))), [0.0, self.rng.r(1.5, 3.0), 0.0]);
-                        if let Some(b) = self.ball.as_mut() { b.1 = kick; }
-                        self.kicks += 1; self.events |= EV_PLAYED; self.sq_v -= 3.0; self.wob = 0.6;
+                        // on his own he mixes soft nudges he can chase with the odd big kick
+                        let power = if self.solo_ball && self.rng.chance(0.7) { self.rng.r(1.6, 2.6) } else { self.rng.r(2.8, 4.2) };
+                        let kick = add(add(mul(dir, power), mul(side, self.rng.r(-1.2, 1.2))), [0.0, self.rng.r(1.0, 3.0) * power / 4.2, 0.0]);
+                        if let Some(b) = self.ball.as_mut() { b.1 = kick; b.3 = 0.0; }
+                        self.kicks += 1; self.sq_v -= 3.0; self.wob = 0.6;
+                        if !self.solo_ball { self.events |= EV_PLAYED; }
                         self.hop(2.4);
-                        if self.kicks >= 4 { self.set_mode(Mode::Hop, 1.4); }
+                        if self.kicks >= self.kick_goal { self.set_mode(Mode::Hop, 1.4); }
                     }
                 }
                 if self.mode_t <= 0.0 { self.set_mode(Mode::Idle, 2.0); }
@@ -741,10 +837,51 @@ impl Game {
             }
             Mode::Wake => { if self.mode_t <= 0.0 { self.set_mode(Mode::Idle, 1.5); self.hop(2.8); } }
         }
-        // a ball left alone ends the game after a while
-        if let Some(b) = self.ball.as_mut() { b.3 += dt; if b.3 > 40.0 && self.mode != Mode::Ball { self.ball = None; } }
+        // the ball stays lying about after a game so he can go back to it; it is gone only once it has sat far from
+        // him (over 30 m) or in the water for a while
+        let (me, alone) = (self.pos, self.mode != Mode::Ball);
+        if let Some(b) = self.ball.as_mut() {
+            b.3 += dt;
+            let far = len2(b.0[0] - me[0], b.0[2] - me[2]) > 30.0 || w.water_at(b.0[0], b.0[2]).is_some();
+            if !far { b.3 = b.3.min(1.0); }
+            if far && b.3 > 40.0 && alone { self.ball = None; }
+        }
     }
 
+    /// is the ball lying on dry ground within `r` of him?
+    fn ball_near(&self, w: &World, r: f32) -> bool {
+        self.ball.is_some_and(|b| len2(b.0[0] - self.pos[0], b.0[2] - self.pos[2]) < r && w.ground_ok(b.0[0], b.0[2]))
+    }
+    /// his home switched between the nest and the cave: eggs move to their new spot, and he steps clear of new walls
+    pub fn home_changed(&mut self, w: &World) {
+        for k in 0..crate::pals::MAX_PALS {
+            let egg = self.pals[k].as_ref().is_some_and(|p| p.kind == crate::pals::PAL_EGG);
+            if egg { let at = crate::pals::egg_spot(w, k); if let Some(p) = self.pals[k].as_mut() { p.pos = at; } }
+        }
+        let (cx, cz) = w.collide(self.pos[0], self.pos[2], self.radii()[0] * 0.95);
+        if cx != 0.0 || cz != 0.0 { self.pos[0] += cx; self.pos[2] += cz; self.pos[1] = w.height(self.pos[0], self.pos[2]); self.reset_feet(w); }
+    }
+    /// zoomies: a burst of galloping about between nearby spots
+    fn start_romp(&mut self, w: &World) {
+        self.romp_bow = 0.0; self.romp_jump = self.rng.r(1.0, 2.5);
+        self.set_mode(Mode::Romp, self.rng.r(9.0, 15.0));
+        self.surprise = self.surprise.max(0.4); self.hop(3.2);
+        self.romp_dash(w);
+    }
+    fn romp_dash(&mut self, w: &World) {
+        for _ in 0..30 {
+            // off somewhere a few metres away, often doubling back the way he came
+            let back = self.rng.chance(0.4);
+            let a = if back { self.yaw + PI + self.rng.r(-0.8, 0.8) } else { self.yaw + self.rng.r(-1.6, 1.6) };
+            let d = self.rng.r(3.5, 8.0);
+            let (x, z) = (self.pos[0] + a.sin() * d, self.pos[2] + a.cos() * d);
+            if !w.walkable(x, z) || !w.walkable((x + self.pos[0]) * 0.5, (z + self.pos[2]) * 0.5) { continue; }
+            self.target = [x, w.height(x, z), z]; self.has_target = true;
+            self.look_target = add(self.target, [0.0, 0.3, 0.0]);
+            return;
+        }
+        self.has_target = false;
+    }
     fn pick_wander(&mut self, w: &World) {
         // wander somewhere interesting: a flower patch, the pond's edge, a berry bush, the foot of a tree or rock, a
         // rise in the ground with a view, or just off into the meadow. Happy, rested Bubble roams farther.
@@ -780,16 +917,33 @@ impl Game {
 
     fn walk(&mut self, w: &World, dt: f32) {
         let sleepy = self.energy < 0.25;
-        let base = if self.play == Play::Rush { 2.7 } else if self.mode == Mode::Ball { 2.1 } else if self.mode == Mode::Food { 1.5 } else if sleepy { 0.55 } else { 0.95 };
+        let base = if self.play == Play::Rush { 2.7 } else if self.mode == Mode::Romp { 3.3 } else if self.mode == Mode::Ball { 2.1 } else if self.mode == Mode::Food { 1.5 } else if sleepy { 0.55 } else { 0.95 };
         let mut want = [0.0f32; 3];
         if self.has_target {
             let to = [self.target[0] - self.pos[0], 0.0, self.target[2] - self.pos[2]];
             let d = len(to);
             if d > 0.05 {
-                let mut dir = mul(to, 1.0 / d);
+                // with the cave as his home, in and out goes through its doorway: when the cave is in the way he
+                // follows a planned path round it (or, if none is found, steps round its outside)
+                let mut way = w.cave_route(self.pos, self.target);
+                let mut on_path = false;
+                if len(sub(way, self.target)) > 0.01 {
+                    self.path_t -= dt;
+                    if self.path_t <= 0.0 || len(sub(self.path_goal, self.target)) > 0.4 {
+                        self.path = w.find_path(self.pos, self.target, self.radii()[0] * 0.95 + 0.05).unwrap_or_default();
+                        self.path_i = 0; self.path_goal = self.target; self.path_t = 1.5;
+                    }
+                    while self.path_i + 1 < self.path.len() && len2(self.path[self.path_i][0] - self.pos[0], self.path[self.path_i][2] - self.pos[2]) < 0.3 { self.path_i += 1; }
+                    if let Some(p) = self.path.get(self.path_i) { way = *p; on_path = true; }
+                } else if !self.path.is_empty() { self.path.clear(); }
+                let tw = [way[0] - self.pos[0], 0.0, way[2] - self.pos[2]];
+                let mut dir = if len(tw) > 0.05 { norm(tw) } else { mul(to, 1.0 / d) };
+                let round_cave = !on_path && w.cave && len2(self.pos[0] - w.nest[0], self.pos[2] - w.nest[2]) > crate::world::CAVE_RI
+                    && len2(way[0] - w.nest[0], way[2] - w.nest[2]) > crate::world::CAVE_RI;
+                let cave_o = [w.nest[0], w.nest[2], crate::world::CAVE_RO];
                 // steer around trunks, rocks and bushes: feel ahead for anything close in the way and curve past it
                 let br = self.radii()[0] * 1.05;
-                for o in &w.obstacles {
+                for o in w.obstacles.iter().chain(std::iter::once(&cave_o).filter(|_| round_cave)).filter(|_| !on_path) {
                     let rel = [o[0] - self.pos[0], 0.0, o[1] - self.pos[2]];
                     let dist = len(rel); let clear = o[2] + br + 0.15;
                     if dist < clear + 1.3 && dot(rel, dir) > -0.2 * dist {
@@ -810,9 +964,9 @@ impl Game {
         let ahead = add(self.pos, mul(want, 0.5));
         if len(want) > 0.01 && !w.ground_ok(ahead[0], ahead[2]) {
             want = [0.0; 3];
-            if self.mode == Mode::Wander || self.mode == Mode::GoTo { self.has_target = false; }
+            if self.mode == Mode::Wander || self.mode == Mode::GoTo || self.mode == Mode::Romp { self.has_target = false; }
         }
-        let acc = if self.play == Play::Rush { 7.0 } else if self.mode == Mode::Ball { 4.0 } else { 3.0 };
+        let acc = if self.play == Play::Rush { 7.0 } else if self.mode == Mode::Romp { 5.0 } else if self.mode == Mode::Ball { 4.0 } else { 3.0 };
         let old_v = self.vel;
         let k = damp(acc, dt);
         self.vel = lerp3(self.vel, want, k);
@@ -914,16 +1068,22 @@ impl Game {
         let (kk, dd) = (180.0, 9.0);
         self.sq_v += ((rest - self.sq) * kk - self.sq_v * dd) * dt;
         self.sq += self.sq_v * dt; self.sq = clamp(self.sq, 0.55, 1.5);
-        // body height over the feet: the average of the planted feet, so slopes and steps carry the body
-        // the planted feet carry him; lean toward the lowest one so on a slope every nub still reaches the ground
-        // (the uphill ones tuck up into the jelly) and he stays upright instead of hanging his downhill feet in the air
-        let planted: Vec<f32> = self.feet.iter().filter(|f| !f.swing).map(|f| f.pos[1]).collect();
+        // tilt with the hill: his body's up follows the ground's up under him (smoothed in world space, so turning
+        // on a slope doesn't wobble it), and his legs come straight out of the bottom, square to the slope, so the
+        // downhill ones don't stretch. Asleep he settles level in the nest.
+        let gn = if self.mode == Mode::Sleep { [0.0, 1.0, 0.0] } else { ground_up(w, self.pos[0], self.pos[2], 0.3 * self.size.max(0.5)) };
+        self.ground_up = norm(lerp3(self.ground_up, gn, damp(6.0, dt)));
+        self.slope_tilt = tilt_to(self.ground_up, self.yaw);
+        self.cog = lerp3(self.cog, [0.0; 3], damp(4.0, dt));
+        let up = q_rot(tilt_q(self.yaw, self.slope_tilt), [0.0, 1.0, 0.0]);
+        // body height: his centre sits his standing height out along his own up from the plane his planted feet
+        // stand on, so slopes and steps carry the body
+        let planted: Vec<V3> = self.feet.iter().filter(|f| !f.swing).map(|f| f.pos).collect();
         let under = w.floor(self.pos[0], self.pos[2]);
-        let ground = if planted.is_empty() { under } else {
-            let avg = planted.iter().sum::<f32>() / planted.len() as f32;
-            let lo = planted.iter().cloned().fold(f32::MAX, f32::min);
-            mix(mix(avg, lo, 0.82), under, 0.2)
-        };
+        let bob = if self.speed > 0.05 { (self.t * 12.0 * self.speed.min(2.0)).sin().abs() * 0.025 * self.speed.min(1.5) } else { 0.0 };
+        let reach = stand * (0.5 + 0.5 * self.sq) + bob;
+        let (cx, cz) = (self.pos[0] + self.cog[0], self.pos[2] + self.cog[2]);
+        let centre_y = centre_over_feet(&planted, up, cx, cz, under, reach);
         // never sink into the nest under the body (its rim, its bed): only what stands on the ground, since the
         // jelly may settle a little into a hillside
         let mut solid = under;
@@ -931,22 +1091,8 @@ impl Game {
             let (x, z) = (self.pos[0] + dx, self.pos[2] + dz);
             if w.floor(x, z) > w.height(x, z) + 1e-3 { solid = solid.max(w.floor(x, z)); }
         }
-        let ground = ground.max(solid - 0.03).max(under - 0.03);
-        // balance on a hill: the ground's normal leans downhill, so he leans the other way, into the hill, and his
-        // weight slides uphill over his feet, the way an animal keeps its center of gravity over its footing.
-        // Climbing he tips forward into the climb, going down he sits back.
-        let n = w.normal(self.pos[0], self.pos[2]);
-        let (nr, nf) = (dot(n, self.right()).clamp(-0.7, 0.7).asin(), dot(n, self.fwd()).clamp(-0.7, 0.7).asin());
-        let pace = sat(self.speed / 1.2);
-        let want = [-nr * 0.35, -nf * (0.35 + 0.3 * pace)];
-        let want = if self.mode == Mode::Sleep { [0.0; 2] } else { want };
-        for i in 0..2 { self.slope_tilt[i] += (want[i].clamp(-0.2, 0.2) - self.slope_tilt[i]) * damp(5.0, dt); }
-        let up_hill = [-n[0], 0.0, -n[2]];
-        let shift = if self.mode == Mode::Sleep { 0.0 } else { 0.14 * self.radii()[0] };
-        let want_cog = mul(up_hill, shift);
-        self.cog = lerp3(self.cog, want_cog, damp(4.0, dt));
-        let bob = if self.speed > 0.05 { (self.t * 12.0 * self.speed.min(2.0)).sin().abs() * 0.025 * self.speed.min(1.5) } else { 0.0 };
-        let target_h = (ground - self.pos[1]) + stand * (0.5 + 0.5 * self.sq) + bob;
+        let centre_y = centre_y.max(solid - 0.03 + reach).max(under - 0.03 + reach);
+        let target_h = centre_y - self.pos[1];
         self.body_hv += ((target_h - self.body_h) * 120.0 - self.body_hv * 14.0) * dt;
         self.body_h += self.body_hv * dt;
         // hard floor for the nest: the round underside of the body rides over the rim and the bed, never through
@@ -979,7 +1125,8 @@ impl Game {
             self.look_target = self.sniff_at;
             if self.rng.chance(dt * 3.0) { self.sq_v -= 0.25; }
         }
-        let nod_want = if self.sniff_t > 0.0 && self.mode != Mode::Sleep { 0.2 + (self.t * 13.0).sin() * 0.035 } else { 0.0 };
+        let nod_want = if self.sniff_t > 0.0 && self.mode != Mode::Sleep { 0.2 + (self.t * 13.0).sin() * 0.035 }
+            else if self.mode == Mode::Romp && self.romp_bow > 0.0 { 0.38 } else { 0.0 };
         self.nod += (nod_want - self.nod) * damp(7.0, dt);
         // lean spring
         for i in 0..2 {
@@ -1031,7 +1178,7 @@ impl Game {
         if self.mode == Mode::Sleep || self.pet_t > 0.0 || happy > 0.0 || self.play != Play::None || eager > 0.0 { sad = 0.0; }
         self.sad += (sad - self.sad) * damp(2.5, dt);
         let mo = if self.chew > 0.5 { 0.0 } else if self.mode == Mode::Eat { let k = 1.7 - self.mode_t; if k < 0.6 { sstep(0.0, 0.3, k) } else { 0.25 * (k * 18.0).sin().abs() * sstep(1.7, 1.2, k) } }
-            else if self.mode == Mode::Ball && self.speed > 1.0 { 0.45 } else if self.surprise > 0.3 { 0.5 } else if self.mode == Mode::Hop { 0.35 } else { 0.0 };
+            else if (self.mode == Mode::Ball || self.mode == Mode::Romp) && self.speed > 1.0 { 0.45 } else if self.surprise > 0.3 { 0.5 } else if self.mode == Mode::Hop { 0.35 } else { 0.0 };
         self.mouth_open += (mo - self.mouth_open) * damp(10.0, dt);
         let sm = if found || self.celebrate_t > 0.0 { 1.0 } else { 0.25 + 0.75 * self.happiness - 0.5 * sat(0.3 - self.hunger) * 3.0 - 0.6 * self.sour };
         self.smile += (clamp(sm, -0.6, 1.0) - self.smile) * damp(2.0, dt);
@@ -1060,6 +1207,26 @@ impl Game {
         // ball: bounces, rolls downhill, spins with its motion, floats on water
         if let Some((mut p, mut v, mut q, age)) = self.ball {
             let r = 0.17;
+            // sitting in the water (floating, or on the bed of the shallows) it is washed out toward dry land at a
+            // gentle pace, so it never stays where he can't reach it
+            let wet = w.water_at(p[0], p[2]).is_some_and(|wl| p[1] < wl + r);
+            // the soggy bank right at the pond's edge is somewhere he won't step either
+            let bank = !w.ground_ok(p[0], p[2]) && len2(p[0] - w.pond_c[0], p[2] - w.pond_c[1]) < w.pond_r * 1.6
+                && p[1] < w.height(p[0], p[2]) + r + 0.05 && v[0].hypot(v[2]) < 1.0;
+            if (wet || bank) && v[1] <= 0.5 {
+                // carried straight to the nearest dry, reachable spot along the way out of the water
+                let out = if w.in_pond(p[0], p[2]) { norm([p[0] - w.pond_c[0], 0.0, p[2] - w.pond_c[1]]) } else { norm([-p[0], 0.0, -p[2]]) };
+                let mut d = 0.0;
+                while d < 8.0 && !w.ground_ok(p[0] + out[0] * d, p[2] + out[2] * d) { d += 0.1; }
+                let step = (0.6 * dt).min(d + 0.6);
+                p[0] += out[0] * step; p[2] += out[2] * step;
+                let g = w.height(p[0], p[2]); let fl = w.water_at(p[0], p[2]).map_or(g, |wl| g.max(wl));
+                p[1] = fl + r * 0.6;
+                v = [out[0] * 0.6, 0.0, out[2] * 0.6];
+                let axis = cross([0.0, 1.0, 0.0], out); q = q_norm(q_mul(q_axis(axis, step / r), q));
+                self.ball = Some((p, v, q, age));
+                return self.things_rest(w, dt);
+            }
             v[1] -= 9.8 * dt;
             let np = add(p, mul(v, dt));
             for o in &w.obstacles {
@@ -1067,14 +1234,19 @@ impl Game {
                 if d < o[2] + r && d > 1e-4 { let n = mul(rel, 1.0 / d); let vn = dot(v, n); if vn < 0.0 { v = sub(v, mul(n, 1.6 * vn)); } }
             }
             p = add(p, mul(v, dt));
+            // the cave's walls
+            let (cx, cz) = w.cave_push(p[0], p[2], r);
+            if cx != 0.0 || cz != 0.0 {
+                p[0] += cx; p[2] += cz;
+                let n = norm([cx, 0.0, cz]); let vn = dot(v, n);
+                if vn < 0.0 { v = sub(v, mul(n, 1.6 * vn)); }
+            }
             let g = w.height(p[0], p[2]);
             let wl = w.water_at(p[0], p[2]);
             if let Some(wl) = wl {
                 if p[1] < wl + r * 0.4 {
                     if v[1] < -2.0 { self.splash(p, 0.7); }
                     p[1] = wl + r * 0.4; v[1] = v[1].max(0.0) * 0.2; v[0] *= 1.0 - dt * 1.5; v[2] *= 1.0 - dt * 1.5;
-                    // drift back to shore
-                    let home = norm(sub(self.pos, p)); v[0] += home[0] * dt * 0.6; v[2] += home[2] * dt * 0.6;
                 }
             }
             if p[1] < g + r {
@@ -1082,14 +1254,21 @@ impl Game {
                 let n = w.normal(p[0], p[2]);
                 let vn = dot(v, n);
                 if vn < 0.0 { v = sub(v, mul(n, (1.0 + if vn < -1.5 { 0.55 } else { 0.0 }) * vn)); }
-                // roll: downhill pull and friction
-                v = add(v, mul([n[0], 0.0, n[2]], 9.8 * dt));
+                // roll: downhill pull and friction (not in the water, where it is being washed ashore instead)
+                // (by the pond, a slow ball comes to rest in the grass, so it doesn't creep back to the water's edge)
+                let by_pond = len2(p[0] - w.pond_c[0], p[2] - w.pond_c[1]) < w.pond_r * 2.0 && v[0].hypot(v[2]) < 0.5;
+                if wl.is_none() && !by_pond { v = add(v, mul([n[0], 0.0, n[2]], 9.8 * dt)); }
+                if by_pond { let fr = 1.0 - dt * 4.0; v[0] *= fr; v[2] *= fr; }
                 let fr = 1.0 - dt * 1.1; v[0] *= fr; v[2] *= fr;
             }
             let hv = [v[0], 0.0, v[2]]; let sp = len(hv);
             if sp > 1e-3 { let axis = cross([0.0, 1.0, 0.0], mul(hv, 1.0 / sp)); q = q_norm(q_mul(q_axis(axis, sp * dt / r), q)); }
             if p[0].abs() > 60.0 || p[2].abs() > 60.0 { self.ball = None; } else { self.ball = Some((p, v, q, age)); }
         }
+        self.things_rest(w, dt);
+    }
+
+    fn things_rest(&mut self, w: &World, dt: f32) {
         // particles
         let t = self.t;
         for p in self.particles.iter_mut() {
@@ -1142,13 +1321,26 @@ impl Game {
     pub fn update_cam(&mut self, w: &World, dt: f32) {
         // while Bubble hides, the camera stays where the player is looking from
         let hiding = self.play == Play::Seek && self.seek_phase < 2;
-        let want = add(if hiding { self.arena } else { self.pos }, [0.0, 0.55, 0.0]);
-        self.focus = lerp3(self.focus, want, damp(4.0, dt));
+        // free roam: the drag offset, kept on the island; outside hide and seek it eases back to Bubble once left alone
+        if !hiding && self.cam_idle > 10.0 { self.cam_pan = lerp3(self.cam_pan, [0.0; 3], damp(0.8, dt)); }
+        let base = if hiding { self.arena } else { self.pos };
+        let lim = crate::world::HALF - 6.0;
+        let fx = clamp(base[0] + self.cam_pan[0], -lim, lim); let fz = clamp(base[2] + self.cam_pan[2], -lim, lim);
+        self.cam_pan = [fx - base[0], 0.0, fz - base[2]];
+        let fy = if len(self.cam_pan) > 0.3 { w.height(fx, fz).max(w.water_at(fx, fz).unwrap_or(-99.0)).max(SEA_CLEAR) } else { base[1] };
+        let want = [fx, fy + 0.55, fz];
+        self.focus = lerp3(self.focus, want, damp(if len(self.cam_pan) > 0.3 { 8.0 } else { 4.0 }, dt));
         self.cam_idle += dt;
         // when left alone a while, drift gently behind-and-beside Bubble's view
-        if self.cam_idle > 8.0 && self.speed > 0.3 && self.play == Play::None {
+        if self.cam_idle > 8.0 && self.speed > 0.3 && self.play == Play::None && len(self.cam_pan) < 0.5 {
             let behind = self.yaw + PI + 0.6;
             self.cam_yaw += ang_diff(self.cam_yaw, behind) * damp(0.15, dt);
+        }
+        // in his cave, the camera comes round to look in through the doorway (once left alone a moment)
+        if w.cave && self.cam_idle > 2.5 && len(self.cam_pan) < 0.5 && len2(self.pos[0] - w.nest[0], self.pos[2] - w.nest[2]) < crate::world::CAVE_RI {
+            let d = w.cave_door;
+            self.cam_yaw += ang_diff(self.cam_yaw, d[0].atan2(d[2])) * damp(0.8, dt);
+            self.cam_pitch += (0.3 - self.cam_pitch) * damp(0.8, dt);
         }
         let (cp, sp) = (self.cam_pitch.cos(), self.cam_pitch.sin());
         let dir = [self.cam_yaw.sin() * cp, sp, self.cam_yaw.cos() * cp];

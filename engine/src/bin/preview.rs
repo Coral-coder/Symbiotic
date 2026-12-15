@@ -107,6 +107,104 @@ fn main() {
         println!("roam: worst overlap {:.3} m, farthest {:.1} m, highest climb {:.1} m, nose-downs {}", worst, far, maxh, sniffs);
         shot(&mut e, "roam");
     }
+    if want("ballplay") {
+        // a player game, then ten minutes alone: how often he goes back to the ball on his own
+        let w = &e.world as *const _; e.game.action(unsafe { &*w }, 2);
+        let (mut games, mut was, mut played) = (0, false, 0u32);
+        for i in 0..(60 * 60 * 11) {
+            e.step(1.0 / 60.0);
+            if e.game.events & symbiotic_engine::game::EV_PLAYED != 0 { played += 1; }
+            e.game.events = 0;
+            let on = e.game.mode == symbiotic_engine::game::Mode::Ball;
+            if on && !was && i > 60 * 60 { games += 1; } was = on;
+            e.game.energy = 0.8; e.game.happiness = 0.8; e.game.hunger = 0.2;
+            if i % 600 == 0 && std::env::var("DBG").is_ok() { let g = &e.game; eprintln!("t{} mode {:?} pos {:.1},{:.1} ball {:?} pondc {:?} r {:.2} lvl {:.2}", i / 60, g.mode, g.pos[0], g.pos[2], g.ball.map(|b| (b.0, b.1, e.world.height(b.0[0], b.0[2]), e.world.water_at(b.0[0], b.0[2]), e.world.in_pond(b.0[0], b.0[2]))), e.world.pond_c, e.world.pond_r, e.world.pond_level); }
+        }
+        if std::env::var("DBG").is_ok() { for o in &e.world.obstacles { if ((o[0] + 7.28f32).powi(2) + (o[1] + 0.74f32).powi(2)).sqrt() < 2.5 { eprintln!("obstacle {:?}", o); } } }
+        println!("ballplay: player-game kick events {}, solo ball games in 10 min {}, ball still out {}", played, games, e.game.ball.is_some());
+        shot(&mut e, "ballplay");
+    }
+    if want("cave") {
+        // the cave as his home: from behind it he walks round to the doorway, in, and to bed; then wakes and goes out.
+        // Measures how far his body ever gets into the walls.
+        use symbiotic_engine::game::Mode;
+        e.world.cave = true;
+        let w = &e.world as *const symbiotic_engine::world::World; let w = unsafe { &*w };
+        e.game.home_changed(w);
+        let n = w.nest; let d = w.cave_door;
+        if std::env::var("DBG").is_ok() { eprintln!("nest {:?} door {:?}", n, d); for o in &w.obstacles { if (o[0] - n[0]).hypot(o[1] - n[2]) < 5.0 { eprintln!("  obstacle {:?} at {:.2}", o, (o[0] - n[0]).hypot(o[1] - n[2])); } } }
+        let (bx, bz) = (n[0] - d[0] * 3.2, n[2] - d[2] * 3.2);
+        e.game.pos = [bx, w.height(bx, bz), bz]; e.game.reset_feet(w);
+        e.game.hour = 13.0; e.game.energy = 0.05; e.game.cam_dist = 6.0; e.game.cam_pitch = 0.4;
+        e.game.cam_yaw = d[0].atan2(d[2]) + 0.5;
+        run(&mut e, 0.5); shot(&mut e, "cave_outside");
+        e.game.set_mode(Mode::ToBed, 60.0);
+        let mut worst = 0.0f32; let mut t_in = -1.0f32;
+        for i in 0..(60 * 60) {
+            e.step(1.0 / 60.0);
+            let g = &e.game; let r = g.radii()[0] * 0.95;
+            let (px, pz) = w.cave_push(g.pos[0], g.pos[2], r); worst = worst.max(px.hypot(pz));
+            if g.mode == Mode::Sleep && t_in < 0.0 { t_in = i as f32 / 60.0; }
+            if i % 300 == 0 { println!("cave t{} mode {:?} d {:.2}", i / 60, g.mode, (g.pos[0] - n[0]).hypot(g.pos[2] - n[2])); }
+            if i % 60 == 0 && i < 600 && std::env::var("DBG").is_ok() { let way = w.cave_route(g.pos, w.nest); eprintln!("  pos {:.2},{:.2} vel {:?} way {:.2},{:.2} ok {} n {:?}", g.pos[0], g.pos[2], g.vel, way[0], way[2], w.ground_ok(g.pos[0], g.pos[2]), w.normal(g.pos[0], g.pos[2])); }
+        }
+        let dn = (e.game.pos[0] - n[0]).hypot(e.game.pos[2] - n[2]);
+        println!("cave: asleep after {:.1} s, {:.2} m from the bed's centre, mode {:?}, worst wall overlap {:.3}", t_in, dn, e.game.mode, worst);
+        run(&mut e, 4.0); shot(&mut e, "cave_asleep");
+        // awake: he should find his way out and about
+        e.game.energy = 0.9; e.game.happiness = 0.9; let w2 = &e.world as *const _; e.game.action(unsafe { &*w2 }, 4);
+        let mut out_t = -1.0f32; let mut worst2 = 0.0f32;
+        for i in 0..(60 * 120) {
+            e.step(1.0 / 60.0); e.game.energy = 0.9;
+            let g = &e.game; let r = g.radii()[0] * 0.95;
+            let (px, pz) = w.cave_push(g.pos[0], g.pos[2], r); worst2 = worst2.max(px.hypot(pz));
+            if out_t < 0.0 && (g.pos[0] - n[0]).hypot(g.pos[2] - n[2]) > 2.0 { out_t = i as f32 / 60.0; }
+        }
+        println!("cave: out of the cave after {:.1} s, worst wall overlap {:.3}", out_t, worst2);
+        // a ball thrown at the cave bounces off its walls
+        let mut worst3 = 0.0f32;
+        e.game.ball = Some(([n[0] - d[0] * 3.0, n[1] + 0.6, n[2] - d[2] * 3.0], [d[0] * 5.0, 0.5, d[2] * 5.0], [0.0, 0.0, 0.0, 1.0], 0.0));
+        for _ in 0..120 { e.step(1.0 / 60.0); if let Some(b) = e.game.ball { let (px, pz) = w.cave_push(b.0[0], b.0[2], 0.17); worst3 = worst3.max(px.hypot(pz)); } }
+        println!("cave: ball wall overlap {:.3}, ball {:?}", worst3, e.game.ball.map(|b| (b.0[0] - n[0]).hypot(b.0[2] - n[2])));
+        e.game.cam_dist = 9.0; e.game.cam_pitch = 0.5; e.game.cam_yaw = d[0].atan2(d[2]) + 0.9; run(&mut e, 0.3); shot(&mut e, "cave_day");
+        e.world.cave = false; let w3 = &e.world as *const _; e.game.home_changed(unsafe { &*w3 });
+    }
+    if want("romp") {
+        // ten minutes of a happy, rested Bubble: how often he romps, how fast, how high, and that he stays out of
+        // trunks and water while doing it
+        use symbiotic_engine::game::Mode;
+        let (mut romps, mut was, mut top, mut hi, mut worst, mut wet) = (0, false, 0.0f32, 0.0f32, 0.0f32, 0);
+        let mut shot_done = false;
+        for i in 0..(60 * 600) {
+            e.step(1.0 / 60.0);
+            e.game.energy = 0.85; e.game.happiness = 0.9; e.game.hunger = 0.2;
+            let g = &e.game; let on = g.mode == Mode::Romp;
+            if on && !was { romps += 1; } was = on;
+            if on { top = top.max(g.speed); hi = hi.max(g.hop_y); }
+            let r = g.radii()[0] * 0.95;
+            for o in &e.world.obstacles { let d = ((g.pos[0] - o[0]).powi(2) + (g.pos[2] - o[1]).powi(2)).sqrt(); worst = worst.max(o[2] + r - d); }
+            if e.world.water_at(g.pos[0], g.pos[2]).is_some() { wet += 1; }
+            if on && g.hop_y > 0.35 && !shot_done && i > 600 { e.game.cam_dist = 5.0; shot(&mut e, "romp_leap"); shot_done = true; }
+        }
+        println!("romp: {} romps in 10 min, top speed {:.2} m/s, highest leap {:.2} m, worst obstacle overlap {:.3}, frames in water {}", romps, top, hi, worst, wet);
+    }
+    if want("pan") {
+        // two-finger free roam: dragging slides the look point across the island, during hide and seek too
+        let f0 = e.game.focus;
+        for _ in 0..30 { e.game.pan(-20.0, 0.0); e.step(1.0 / 60.0); }
+        run(&mut e, 1.0);
+        let f1 = e.game.focus;
+        println!("pan: drag 600 pt left moved the look point {:.2} m", ((f1[0] - f0[0]).powi(2) + (f1[2] - f0[2]).powi(2)).sqrt());
+        let w = &e.world as *const _; e.game.action(unsafe { &*w }, 6);
+        run(&mut e, 4.0);
+        let a = e.game.arena;
+        for _ in 0..40 { e.game.pan(0.0, 25.0); e.step(1.0 / 60.0); }
+        run(&mut e, 12.0);
+        let f2 = e.game.focus;
+        println!("pan: in hide and seek, 1000 pt down moved the look point {:.2} m from the start spot, still there after 12 s", ((f2[0] - a[0]).powi(2) + (f2[2] - a[2]).powi(2)).sqrt());
+        shot(&mut e, "pan_seek");
+        let w = &e.world as *const _; e.game.action(unsafe { &*w }, 7);
+    }
     if want("ground") {
         e.game.energy = 0.1; e.game.cam_dist = 3.0; e.game.cam_pitch = 0.5;
         // find a sloped walkable spot near the start and put him there
@@ -142,6 +240,16 @@ fn main() {
                 let wpos = add(c, q_rot(q, fl));
                 format!("{:+.3}", wpos[1] - 0.058 - e.world.floor(wpos[0], wpos[2]) + 0.016) }).collect();
             let tilt = g.slope_tilt;
+            {
+                use symbiotic_engine::math::*;
+                let bu = q_rot(q, [0.0, 1.0, 0.0]); let gn = e.world.normal(g.pos[0], g.pos[2]);
+                let ds: Vec<f32> = (0..4).filter(|&k| !g.feet[k].swing).map(|k| {
+                    let h = symbiotic_engine::game::HIPS[k];
+                    let fl = q_rot(qi, sub(add(g.feet[k].pos, [0.0, 0.042, 0.0]), c));
+                    fl[1] - (-shape_y * 0.97) + 0.0 * h[0] }).collect();
+                let st = ds.iter().cloned().fold(f32::MAX, f32::min);
+                println!("     up-vs-ground {:.1} deg, leg stretch (local, planted) min {:+.3} max {:+.3}", dot(bu, gn).clamp(-1.0, 1.0).acos().to_degrees(), st, ds.iter().cloned().fold(f32::MIN, f32::max));
+            }
             println!("t{:>2} spd {:.2} lean {:+.3} {:+.3} sq {:.2} centre-ground {:+.3} foot-ground [{}] render-gap [{}] slope {:.2} tilt {:+.2} {:+.2}",
                 i, g.speed, g.lean[0], g.lean[1], g.sq, c[1] - gh, feet.join(" "), fy.join(" "), 1.0 - e.world.normal(g.pos[0], g.pos[2])[1], tilt[0], tilt[1]);
             if i % 10 == 9 { shot(&mut e, &format!("ground{i}")); }

@@ -50,7 +50,8 @@ final class GameModel {
     var banner: Banner?
     /// What he is thinking about right now (needs, his musings, or today's news), shown in a thought bubble.
     var thought: String?
-    @ObservationIgnored var headlines: [String] = []
+    /// Brand-new stories waiting for him to mention, newest first (only ones published in the last little while).
+    @ObservationIgnored var freshNews: [NewsItem] = []
     @ObservationIgnored var lastThought: CFTimeInterval = 0
     @ObservationIgnored var lastNewsFetch: Date = .distantPast
     @ObservationIgnored var fetchingNews = false
@@ -170,8 +171,14 @@ final class GameModel {
         if let engine = view?.engine { pushClearView(engine) }
     }
 
+    /// The Home setting changed: move him into the cave or back to the nest now.
+    func homeChanged() {
+        if let engine = view?.engine { pushHome(engine) }
+    }
+
     private func engineReady(_ engine: OpaquePointer) {
         isSleeping = sym_engine_is_sleeping(engine) != 0
+        pushHome(engine)
         pushCreature(engine)
         pushNeeds(engine)
         pushClock(engine)

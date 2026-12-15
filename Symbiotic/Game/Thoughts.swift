@@ -1,11 +1,20 @@
 import Foundation
 import QuartzCore
 
-/// Bubble's passing thoughts: what he needs, his own musings, and now and then a headline from today's news.
+/// Bubble's passing thoughts: what he needs, his own musings, and once in a while a brand-new headline. News only
+/// comes up when a story has just broken (published within the last 45 minutes and not seen before), at random,
+/// and never more than 3 times in any hour.
 extension GameModel {
     /// How long a thought stays up, and how long until the next one.
     static let thoughtShown: CFTimeInterval = 9
     static let thoughtEvery: CFTimeInterval = 22
+    /// News: how new a story must be to count as breaking, how often to check, and the hourly cap.
+    static let breakingWindow: TimeInterval = 45 * 60
+    static let newsCheckEvery: TimeInterval = 10 * 60
+    static let newsPerHour = 3
+    private static let seenKey = "newsSeen"
+    private static let toldKey = "newsTold"
+    private static let nextNewsKey = "newsNextAllowed"
 
     func tickThoughts(_ creature: Creature, now: CFTimeInterval) {
         refreshNewsIfDue()
@@ -32,8 +41,7 @@ extension GameModel {
         case .curious: musings = ["I wonder what's over that hill...", "The sky is so big.", "What does that flower smell like?", "Something rustled over there!"]
         }
         pool += musings
-        // news gets a fair share when there is some
-        if NewsService.enabled, let headline = headlines.randomElement(), Bool.random() {
+        if let headline = nextBreakingNews() {
             thought = "I heard: \(headline)"
         } else {
             thought = pool.randomElement()
@@ -41,14 +49,43 @@ extension GameModel {
         creature.currentThought = thought
     }
 
-    /// Fetch headlines at most every 30 minutes, in the background.
+    /// A breaking story to mention now, or nil. He mentions one only when a story is waiting, the hour's cap
+    /// isn't reached, a random gap (12 to 30 minutes) since the last one has passed, and a coin flip says so.
+    private func nextBreakingNews() -> String? {
+        guard NewsService.enabled else { return nil }
+        let now = Date.now
+        freshNews.removeAll { ($0.published.map { now.timeIntervalSince($0) } ?? .infinity) > 2 * 60 * 60 }
+        guard !freshNews.isEmpty else { return nil }
+        let d = UserDefaults.standard
+        let told = (d.array(forKey: GameModel.toldKey) as? [Double] ?? []).filter { now.timeIntervalSince1970 - $0 < 3600 }
+        guard told.count < GameModel.newsPerHour else { return nil }
+        guard now.timeIntervalSince1970 >= d.double(forKey: GameModel.nextNewsKey), Bool.random() else { return nil }
+        let item = freshNews.removeFirst()
+        d.set(told + [now.timeIntervalSince1970], forKey: GameModel.toldKey)
+        d.set(now.timeIntervalSince1970 + Double.random(in: 12 * 60...30 * 60), forKey: GameModel.nextNewsKey)
+        return item.title
+    }
+
+    /// Check the feed every 10 minutes, in the background. Stories he hasn't seen before that were published
+    /// within the breaking window go on his list; everything else is just marked seen, so old news never comes up.
     func refreshNewsIfDue() {
-        guard NewsService.enabled, !fetchingNews, Date.now.timeIntervalSince(lastNewsFetch) > 30 * 60 else { return }
+        guard NewsService.enabled, !fetchingNews, Date.now.timeIntervalSince(lastNewsFetch) > GameModel.newsCheckEvery else { return }
         fetchingNews = true
         lastNewsFetch = .now
         Task { @MainActor in
-            let fresh = await NewsService.shared.fetchLatestNews()
-            if !fresh.isEmpty { self.headlines = fresh }
+            let items = await NewsService.shared.fetchLatestNews()
+            let d = UserDefaults.standard
+            var seen = d.stringArray(forKey: GameModel.seenKey) ?? []
+            let known = Set(seen)
+            let now = Date.now
+            for item in items where !known.contains(item.title) {
+                seen.append(item.title)
+                if let p = item.published, now.timeIntervalSince(p) < GameModel.breakingWindow, now.timeIntervalSince(p) > -300 {
+                    self.freshNews.append(item)
+                }
+            }
+            self.freshNews.sort { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
+            if !items.isEmpty { d.set(Array(seen.suffix(400)), forKey: GameModel.seenKey) }
             self.fetchingNews = false
         }
     }
@@ -64,9 +101,16 @@ extension GameModel {
         sym_engine_set_clear_view(engine, GameModel.clearViewOn ? 1 : 0)
     }
 
+    static let caveHomeKey = "caveHome"
+
+    /// Home: a little cave instead of the nest (off unless turned on).
+    func pushHome(_ engine: OpaquePointer) {
+        sym_engine_set_cave(engine, UserDefaults.standard.bool(forKey: GameModel.caveHomeKey) ? 1 : 0)
+    }
+
     /// Settings changed: drop what we have so the next thought uses the new choice.
     func newsSettingsChanged() {
-        headlines = []
+        freshNews = []
         lastNewsFetch = .distantPast
         if thought?.hasPrefix("I heard:") == true { thought = nil }
     }

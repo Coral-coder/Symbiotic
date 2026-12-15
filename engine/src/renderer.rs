@@ -273,6 +273,7 @@ impl Renderer {
                 Mk::Nest => meshes::nest(&mut m, &mut rng),
                 Mk::Berry => meshes::berry(&mut m, def.variant),
                 Mk::Ball => meshes::ball(&mut m),
+                Mk::Cave => meshes::cave(&mut m, &mut rng),
             }
             let radius = m.v.iter().map(|v| len(v.p)).fold(0.1f32, f32::max);
             let small = matches!(def.kind, Mk::Flower(_) | Mk::Mushroom(_) | Mk::Fern | Mk::Reeds | Mk::Lily(_));
@@ -337,7 +338,7 @@ impl Renderer {
 
     pub fn present(&self, f: wgpu::SurfaceTexture) { self.queue.present(f); }
 
-    pub fn render<'a>(&'a mut self, game: &Game, _world: &World, needs_glow: f32, out: &'a wgpu::TextureView) {
+    pub fn render<'a>(&'a mut self, game: &Game, world: &World, needs_glow: f32, out: &'a wgpu::TextureView) {
         let t = game.t;
         let cam = &game.cam;
         let (rw, rh) = (self.targets.w as f32, self.targets.h as f32);
@@ -418,9 +419,12 @@ impl Renderer {
         let view_dir = { let l = len(to_pet).max(1e-4); mul(to_pet, 1.0 / l) };
         let pet_depth = dot(to_pet, view_dir);
         let nest_mesh = mesh_index(Mk::Nest, 0);
+        let cave_mesh = mesh_index(Mk::Cave, 0);
+        // his home: the nest or the cave (a setting), never both
         for pass in 0..2 {
             for (k, m) in self.meshes.iter().enumerate() {
                 if pass == 1 && !m.casts { continue; }
+                if (k == nest_mesh && world.cave) || (k == cave_mesh && !world.cave) { continue; }
                 let start = self.scratch.len() as u32;
                 let pl = if pass == 0 { &main_planes } else { &sh_planes };
                 let n_static = self.insts[k].len();
@@ -432,8 +436,8 @@ impl Renderer {
                         if inst[3] < 0.35 && !m.small && dist > inst[3] * 110.0 { continue; }
                         // small things between the camera and Bubble step aside so he is never hidden
                         // (the berry, the ball and Berry Rush berries are part of the game, so they always show)
-                        if !hiding && ii < n_static && rad < 2.0 && dist < seg_len && blocks_view(cam.eye, pet, p, rad) { continue; }
-                        if clear && ii < n_static && k != nest_mesh && !m.small && rad >= 0.3 && dot(sub(p, cam.eye), view_dir) < pet_depth - 0.6 { continue; }
+                        if !hiding && ii < n_static && k != cave_mesh && rad < 2.0 && dist < seg_len && blocks_view(cam.eye, pet, p, rad) { continue; }
+                        if clear && ii < n_static && k != nest_mesh && k != cave_mesh && !m.small && rad >= 0.3 && dot(sub(p, cam.eye), view_dir) < pet_depth - 0.6 { continue; }
                     }
                     if !in_frustum(pl, p, rad) { continue; }
                     if self.scratch.len() >= self.inst_cap { break; }

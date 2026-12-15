@@ -10,7 +10,7 @@ pub const SEA: f32 = 0.0;
 
 /// prop meshes, in a fixed order the renderer builds them in
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mk { Oak, Pine, Birch, Bush, BerryBush, Rock, FlatRock, Flower(u32), Mushroom(bool), Reeds, Lily(bool), Log, Fern, Nest, Berry, Ball }
+pub enum Mk { Oak, Pine, Birch, Bush, BerryBush, Rock, FlatRock, Flower(u32), Mushroom(bool), Reeds, Lily(bool), Log, Fern, Nest, Berry, Ball, Cave }
 pub struct MeshDef { pub kind: Mk, pub variant: u32, pub casts: bool }
 pub fn mesh_defs() -> Vec<MeshDef> {
     let mut v = vec![];
@@ -22,6 +22,8 @@ pub fn mesh_defs() -> Vec<MeshDef> {
     add(Mk::Reeds, 2, false); add(Mk::Lily(false), 1, false); add(Mk::Lily(true), 1, false);
     add(Mk::Log, 1, true); add(Mk::Fern, 2, false); add(Mk::Nest, 1, true);
     add(Mk::Berry, 3, false); add(Mk::Ball, 1, false);
+    // added last so every other mesh keeps its index (and the seed it is built from)
+    add(Mk::Cave, 1, true);
     v
 }
 pub fn mesh_index(kind: Mk, variant: u32) -> usize {
@@ -47,7 +49,16 @@ pub struct World {
     pub hides: Vec<[f32; 3]>,
     /// flower patches (centre, radius) for butterflies
     pub patches: Vec<(V3, f32)>,
+    /// his home is a little cave instead of the nest (a setting); the cave stands over the nest's spot with its
+    /// doorway facing the pond
+    pub cave: bool, pub cave_door: V3,
 }
+
+/// the cave: inner and outer wall radius, half the doorway's angle, and the doorway's height
+pub const CAVE_RI: f32 = 1.2;
+pub const CAVE_RO: f32 = 1.5;
+pub const CAVE_DH: f32 = 0.55;
+pub const CAVE_DOOR_H: f32 = 0.95;
 
 fn idx(i: usize, j: usize) -> usize { j * N + i }
 pub fn to_grid(x: f32) -> f32 { (x + HALF) / CELL }
@@ -122,7 +133,7 @@ impl World {
             h[k] = src[k] * 0.5 + (src[k - 1] + src[k + 1] + src[k - N] + src[k + N]) * 0.125;
         } }
 
-        let mut w = World { seed, h, grass: vec![0.0; N * N], pond_c, pond_r, pond_level, nest: [0.0; 3], spawn: [0.0; 3], obstacles: vec![], insts: mesh_defs().iter().map(|_| vec![]).collect(), berry_bushes: vec![], hides: vec![], patches: vec![] };
+        let mut w = World { seed, h, grass: vec![0.0; N * N], pond_c, pond_r, pond_level, nest: [0.0; 3], spawn: [0.0; 3], obstacles: vec![], insts: mesh_defs().iter().map(|_| vec![]).collect(), berry_bushes: vec![], hides: vec![], patches: vec![], cave: false, cave_door: [0.0, 0.0, 1.0] };
         w.nest = [nest_xz[0], w.height(nest_xz[0], nest_xz[1]), nest_xz[1]];
         let sp = [nest_xz[0] + (pond_c[0] - nest_xz[0]) * 0.3, nest_xz[1] + (pond_c[1] - nest_xz[1]) * 0.3];
         w.spawn = [sp[0], w.height(sp[0], sp[1]), sp[1]];
@@ -162,6 +173,8 @@ impl World {
         let g = self.height(x, z);
         let d = len2(x - self.nest[0], z - self.nest[2]);
         if d > 1.1 { return g; }
+        // in the cave there is only the moss bed (no twig rim)
+        if self.cave { return if d < 0.72 { g.max(self.nest[1] - 0.05 + 0.1 + 0.06 * d / 0.72) } else { g }; }
         // the nest mesh sits 0.05 below the ground it was placed on: bed 0.1 at the middle to 0.16 at r 0.72,
         // rim a tube of radius 0.24 (flattened to 0.75) around r 0.78 with its centre 0.16 up
         let base = self.nest[1] - 0.05;
@@ -192,6 +205,7 @@ impl World {
         if h < SEA + 0.12 { return false; }
         if len2(x - self.pond_c[0], z - self.pond_c[1]) < self.pond_r * 1.4 && h < self.pond_level + 0.04 { return false; }
         if self.normal(x, z)[1] < 0.64 { return false; }
+        if self.cave && len2(x - self.nest[0], z - self.nest[2]) < CAVE_RO + 0.35 { return false; }
         self.clear(x, z, 0.3)
     }
     /// ground a body can stand on, ignoring trunks and rocks (those are handled by collision): dry, on the island, not a cliff
@@ -219,9 +233,129 @@ impl World {
                     px = o[0] + nx * min; pz = o[1] + nz * min; moved = true;
                 }
             }
+            let (cx, cz) = self.cave_push(px, pz, r);
+            if cx != 0.0 || cz != 0.0 { px += cx; pz += cz; moved = true; }
             if !moved { break; }
         }
         (px - x, pz - z)
+    }
+    /// the cave's walls: push a round body of radius r out of the rock ring (inward or outward, whichever is
+    /// nearer), leaving the doorway open; the two door posts are solid too
+    pub fn cave_push(&self, x: f32, z: f32, r: f32) -> (f32, f32) {
+        if !self.cave { return (0.0, 0.0); }
+        let (dx, dz) = (x - self.nest[0], z - self.nest[2]);
+        let d = len2(dx, dz);
+        if d > CAVE_RO + r || d < 1e-4 { return (0.0, 0.0); }
+        let dr = self.cave_door;
+        let ang = ((dx * dr[2] - dz * dr[0]).atan2(dx * dr[0] + dz * dr[2])).abs();
+        let rm = (CAVE_RI + CAVE_RO) * 0.5; let post = (CAVE_RO - CAVE_RI) * 0.5 + 0.05;
+        if ang > CAVE_DH {
+            if d > CAVE_RI - r {
+                let (nx, nz) = (dx / d, dz / d);
+                let to = if d - (CAVE_RI - r) < (CAVE_RO + r) - d { CAVE_RI - r } else { CAVE_RO + r };
+                return (nx * (to - d), nz * (to - d));
+            }
+            return (0.0, 0.0);
+        }
+        // in the doorway's angle: only the posts at its sides
+        let side = [-dr[2], 0.0, dr[0]];
+        for s in [1.0f32, -1.0] {
+            let (ca, sa) = (CAVE_DH.cos(), CAVE_DH.sin() * s);
+            let (px, pz) = (self.nest[0] + (dr[0] * ca + side[0] * sa) * rm, self.nest[2] + (dr[2] * ca + side[2] * sa) * rm);
+            let (ex, ez) = (x - px, z - pz); let e = len2(ex, ez);
+            if e < post + r && e > 1e-4 { let k = (post + r - e) / e; return (ex * k, ez * k); }
+        }
+        (0.0, 0.0)
+    }
+    /// the way to a target past the cave's walls: through the doorway when going in or out, and round the outside
+    /// of the cave (in steps along a ring just outside it, toward the doorway or the target) when it is in the way
+    pub fn cave_route(&self, from: V3, to: V3) -> V3 {
+        if !self.cave { return to; }
+        let c = self.nest; let dr = self.cave_door;
+        let rf = [from[0] - c[0], 0.0, from[2] - c[2]]; let rt = [to[0] - c[0], 0.0, to[2] - c[2]];
+        let (inf, intg) = (len(rf) < CAVE_RI + 0.05, len(rt) < CAVE_RI + 0.05);
+        let ring = CAVE_RO + 0.9;
+        let outer = [c[0] + dr[0] * ring, to[1], c[2] + dr[2] * ring];
+        let ang = |v: V3| v[0].atan2(v[2]);
+        // one step round the ring from where he is toward angle `goal`, the other way if that step is blocked
+        let orbit = |goal: f32| -> V3 {
+            let a0 = ang(rf); let diff = ang_diff(a0, goal);
+            for s in [diff.signum(), -diff.signum()] {
+                let a = a0 + s * diff.abs().min(0.8).max(0.5);
+                let p = [c[0] + a.sin() * ring, to[1], c[2] + a.cos() * ring];
+                if self.clear(p[0], p[2], 0.45) && self.ground_ok(p[0], p[2]) { return p; }
+            }
+            let a = a0 + diff.signum() * 0.8;
+            [c[0] + a.sin() * ring, to[1], c[2] + a.cos() * ring]
+        };
+        if inf && intg { return to; }
+        if !inf && !intg {
+            // outside to outside: go round only if the straight way passes through the cave
+            let d = sub(rt, rf); let l2 = dot(d, d).max(1e-6);
+            let t = sat(-dot(rf, d) / l2);
+            let near = add(rf, mul(d, t));
+            return if len(near) < CAVE_RO + 0.35 { orbit(ang(rt)) } else { to };
+        }
+        if intg {
+            // outside, going in: straight in once in front of the doorway, otherwise round to its front first
+            let lf = len(rf).max(1e-4);
+            if dot(rf, dr) / lf > (CAVE_DH * 0.7).cos() { to } else if lf > ring + 0.6 && dot(rf, dr) / lf > 0.0 { outer } else { orbit(ang(dr)) }
+        } else {
+            // inside, going out: to the middle of the doorway first, then out in front of it
+            if dot(rf, dr) < CAVE_RI * 0.45 { [c[0] + dr[0] * CAVE_RI * 0.55, to[1], c[2] + dr[2] * CAVE_RI * 0.55] } else { outer }
+        }
+    }
+    /// a short walk around whatever is in the way (used for the cave, whose doorway local steering can't find from
+    /// behind): A* on a quarter-metre grid over the ground between the two points (plus a margin), keeping a body of
+    /// radius r clear of trunks, rocks, bushes, water, cliffs and the cave's walls. Returns the turning points.
+    pub fn find_path(&self, from: V3, to: V3, r: f32) -> Option<Vec<V3>> {
+        let cell = 0.25f32; let margin = 3.5f32;
+        let (x0, z0) = (from[0].min(to[0]) - margin, from[2].min(to[2]) - margin);
+        let nx = (((from[0].max(to[0]) + margin) - x0) / cell).ceil() as i32 + 1;
+        let nz = (((from[2].max(to[2]) + margin) - z0) / cell).ceil() as i32 + 1;
+        if nx > 96 || nz > 96 { return None; }
+        let at = |i: i32, j: i32| (x0 + i as f32 * cell, z0 + j as f32 * cell);
+        let free = |x: f32, z: f32| { let (cx, cz) = self.cave_push(x, z, r); self.ground_ok(x, z) && self.clear(x, z, r) && cx == 0.0 && cz == 0.0 };
+        let cellof = |x: f32, z: f32| (((x - x0) / cell).round() as i32, ((z - z0) / cell).round() as i32);
+        let (si, sj) = cellof(from[0], from[2]); let (gi, gj) = cellof(to[0], to[2]);
+        let n = (nx * nz) as usize; let id = |i: i32, j: i32| (j * nx + i) as usize;
+        let mut ok = vec![false; n];
+        for j in 0..nz { for i in 0..nx { let (x, z) = at(i, j); ok[id(i, j)] = free(x, z); } }
+        ok[id(si, sj)] = true; ok[id(gi, gj)] = true;
+        let h = |i: i32, j: i32| { let (dx, dz) = ((i - gi).abs() as f32, (j - gj).abs() as f32); dx.max(dz) + 0.414 * dx.min(dz) };
+        let mut g = vec![f32::MAX; n]; let mut came = vec![usize::MAX; n]; let mut closed = vec![false; n];
+        let mut open: std::collections::BinaryHeap<(std::cmp::Reverse<u32>, usize)> = std::collections::BinaryHeap::new();
+        g[id(si, sj)] = 0.0; open.push((std::cmp::Reverse((h(si, sj) * 1000.0) as u32), id(si, sj)));
+        let goal = id(gi, gj);
+        while let Some((_, c)) = open.pop() {
+            if closed[c] { continue; } closed[c] = true;
+            if c == goal { break; }
+            let (ci, cj) = ((c % nx as usize) as i32, (c / nx as usize) as i32);
+            for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                let (ni, nj) = (ci + di, cj + dj);
+                if ni < 0 || nj < 0 || ni >= nx || nj >= nz { continue; }
+                let k = id(ni, nj); if !ok[k] || closed[k] { continue; }
+                if di != 0 && dj != 0 && (!ok[id(ci + di, cj)] || !ok[id(ci, cj + dj)]) { continue; }
+                let ng = g[c] + if di != 0 && dj != 0 { 1.414 } else { 1.0 };
+                if ng < g[k] { g[k] = ng; came[k] = c; open.push((std::cmp::Reverse(((ng + h(ni, nj)) * 1000.0) as u32), k)); }
+            }
+        }
+        if !closed[goal] { return None; }
+        let mut cells = vec![goal]; let mut c = goal;
+        while came[c] != usize::MAX { c = came[c]; cells.push(c); }
+        cells.reverse();
+        let pts: Vec<V3> = cells.iter().map(|&c| { let (x, z) = at((c % nx as usize) as i32, (c / nx as usize) as i32); [x, 0.0, z] }).collect();
+        // keep only the turning points: drop any point the walk can skip in a straight, clear line
+        let line_ok = |a: V3, b: V3| { let l = len2(b[0] - a[0], b[2] - a[2]); let k = (l / 0.15).ceil().max(1.0) as i32;
+            (1..k).all(|s| { let t = s as f32 / k as f32; free(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t) }) };
+        let mut out = vec![]; let mut i = 0;
+        while i + 1 < pts.len() {
+            let mut j = pts.len() - 1;
+            while j > i + 1 && !line_ok(pts[i], pts[j]) { j -= 1; }
+            out.push(pts[j]); i = j;
+        }
+        if let Some(l) = out.last_mut() { *l = [to[0], 0.0, to[2]]; }
+        Some(out.into_iter().map(|p| [p[0], self.height(p[0], p[2]), p[2]]).collect())
     }
     /// first hit of a ray with the ground or water: (point, is_water)
     pub fn raycast(&self, ro: V3, rd: V3) -> Option<(V3, bool)> {
@@ -256,6 +390,10 @@ impl World {
         self.push(Mk::Nest, 0, Inst { p: [nest[0], nest[1] - 0.05, nest[2]], s: 1.0, q: q_yaw(rng.r(0.0, TAU)), tint: [1.0; 3], ph: 0.0 });
         taken.push((nest[0], nest[2], 1.4));
         let away = norm([nest[0] - pc[0], 0.0, nest[2] - pc[1]]);
+        // the cave (shown instead of the nest when that setting is on) opens toward the pond; placing it draws
+        // nothing from the island's random numbers, so the rest of the island is laid out exactly as before
+        self.cave_door = [-away[0], 0.0, -away[2]];
+        self.push(Mk::Cave, 0, Inst { p: [nest[0], nest[1] - 0.06, nest[2]], s: 1.0, q: q_yaw((-away[0]).atan2(-away[2])), tint: [1.0; 3], ph: 0.0 });
         let side = [-away[2], 0.0, away[0]];
         let ot = [nest[0] + away[0] * 2.6 + side[0] * 1.6, nest[2] + away[2] * 2.6 + side[2] * 1.6];
         self.push(Mk::Oak, 0, Inst { p: [ot[0], self.height(ot[0], ot[1]), ot[1]], s: 1.0, q: q_yaw(rng.r(0.0, TAU)), tint: [1.0; 3], ph: rng.f() });
@@ -339,7 +477,8 @@ impl World {
             } else {
                 self.push(Mk::Bush, rng.i(2) as u32, Inst { p: [x, h - 0.05, z], s: sc, q: q_yaw(rng.r(0.0, TAU)), tint: [rng.r(0.85, 1.15), rng.r(0.9, 1.1), 1.0], ph: rng.f() });
             }
-            taken.push((x, z, 0.7 * sc)); self.obstacles.push([x, z, 0.75 * sc]); self.hides.push([x, z, 0.75 * sc]);
+            // solid out to where its outer clumps reach at Bubble's height, so he walks around a bush instead of into it
+            taken.push((x, z, 0.7 * sc)); self.obstacles.push([x, z, 1.05 * sc]); self.hides.push([x, z, 0.75 * sc]);
             placed += 1;
         }
 

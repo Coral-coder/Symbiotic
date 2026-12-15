@@ -144,6 +144,14 @@ pub extern "C" fn sym_engine_touch(engine: *mut SymEngine, phase: i32, id: i64, 
 }
 #[no_mangle]
 pub extern "C" fn sym_engine_set_clear_view(engine: *mut SymEngine, on: i32) { with(engine, |e| e.game.clear_view = on != 0) }
+/// his home: 1 the cave, 0 the nest
+#[no_mangle]
+pub extern "C" fn sym_engine_set_cave(engine: *mut SymEngine, on: i32) {
+    with(engine, |e| { let on = on != 0; if e.world.cave != on { e.world.cave = on; let w = &e.world; e.game.home_changed(w); } })
+}
+/// two-finger drag by (dx, dy) view points: free-roam the camera across the island
+#[no_mangle]
+pub extern "C" fn sym_engine_pan(engine: *mut SymEngine, dx: f32, dy: f32) { with(engine, |e| e.game.pan(dx, dy)) }
 #[no_mangle]
 pub extern "C" fn sym_engine_zoom(engine: *mut SymEngine, factor: f32) { with(engine, |e| e.game.zoom(factor)) }
 #[no_mangle]

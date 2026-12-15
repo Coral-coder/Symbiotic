@@ -171,6 +171,7 @@ struct SettingsSheet: View {
     @AppStorage(NewsService.enabledKey) private var newsThoughts = true
     @AppStorage(NewsService.filterKey) private var filterBadNews = true
     @AppStorage(GameModel.clearViewKey) private var clearView = true
+    @AppStorage(GameModel.caveHomeKey) private var caveHome = false
 
     var body: some View {
         NavigationStack {
@@ -191,6 +192,13 @@ struct SettingsSheet: View {
                 } footer: {
                     Text("Trees, bushes and rocks between the camera and him aren't drawn, so he never disappears behind them. Zoom out past halfway and they come back.")
                 }
+                Section("Home") {
+                    Picker("He lives in", selection: $caveHome) {
+                        Text("Nest").tag(false)
+                        Text("Cave").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
                 Section("Display") {
                     Toggle("Show frame rate", isOn: Binding(get: { model.showFPS }, set: { model.showFPS = $0 }))
                 }
@@ -201,5 +209,6 @@ struct SettingsSheet: View {
         .onChange(of: newsThoughts) { _, _ in model.newsSettingsChanged() }
         .onChange(of: filterBadNews) { _, _ in model.newsSettingsChanged() }
         .onChange(of: clearView) { _, _ in model.clearViewChanged() }
+        .onChange(of: caveHome) { _, _ in model.homeChanged() }
     }
 }
