@@ -52,6 +52,11 @@ on:
       build:
         description: "Build number (leave empty for the next one)"
         required: false
+      builder:
+        description: "Where to build: github (Xcode Cloud steps in if no Mac turns up) or xcode-cloud (skip the GitHub Mac)"
+        type: choice
+        options: [github, xcode-cloud]
+        default: github
 
 permissions:
   contents: write
@@ -64,11 +69,13 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       upload: ${{ steps.plan.outputs.upload }}
       dir: ${{ steps.plan.outputs.dir }}
+      builder: ${{ steps.plan.outputs.builder }}
     steps:
       - uses: actions/checkout@v4
       - id: plan
         env:
           IOS_DIR: ${{ vars.IOS_DIR }}
+          BUILDER: ${{ inputs.builder }}
         run: |
           # Subject line only: a body that merely mentions the markers (a squash-merged PR
           # description, say) must not start an upload.
@@ -100,10 +107,82 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "upload=$upload" >> "$GITHUB_OUTPUT"
           echo "dir=${dir:-.}" >> "$GITHUB_OUTPUT"
+          echo "builder=${BUILDER:-github}" >> "$GITHUB_OUTPUT"
+
+  # GitHub's Mac stays the default builder. GitHub drops a job that no Mac picks up within about
+  # 15 minutes, so this cheap Linux job watches the upload job of this same run: if no Mac has
+  # taken it after XCODE_CLOUD_AFTER_MINUTES (default 10), it starts an Xcode Cloud build of the
+  # same branch instead. It never cancels the GitHub job; if a Mac turns up late, both builds
+  # upload and TestFlight simply gets two builds. Running the workflow by hand with builder
+  # xcode-cloud skips the GitHub Mac and starts Xcode Cloud straight away.
+  # Needs Xcode Cloud set up for the app once, in Xcode (Integrate → Create Workflow, with a
+  # TestFlight post-action), and an API key with the App Manager or Admin role. Until then it
+  # only leaves a notice.
+  xcode-cloud-fallback:
+    needs: plan
+    if: needs.plan.outputs.upload == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WAIT_MINUTES: ${{ needs.plan.outputs.builder == 'xcode-cloud' && '0' || vars.XCODE_CLOUD_AFTER_MINUTES || '10' }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      BUNDLE_ID: ${{ vars.BUNDLE_ID }}
+      XCODE_CLOUD_WORKFLOW: ${{ vars.XCODE_CLOUD_WORKFLOW }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for a GitHub Mac
+        id: wait
+        run: |
+          deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
+          while :; do
+            runner=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+              --jq '[.jobs[] | select(.name == "upload") | .runner_name // ""] | first // ""' 2>/dev/null || true)
+            if [ -n "$runner" ]; then
+              echo "A GitHub Mac ($runner) took the build; Xcode Cloud isn't needed."
+              echo "start=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then break; fi
+            sleep 30
+          done
+          echo "No GitHub Mac after $WAIT_MINUTES minutes; starting Xcode Cloud."
+          echo "start=true" >> "$GITHUB_OUTPUT"
+      - name: Start Xcode Cloud
+        if: steps.wait.outputs.start == 'true'
+        run: |
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            if [ -z "${!name}" ]; then echo "::warning::Missing secret $name, so Xcode Cloud can't be started"; exit 0; fi
+          done
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          chmod 600 "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          export ASC_KEY_PATH="$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          bundle="$BUNDLE_ID"
+          if [ -z "$bundle" ]; then
+            pbxproj=$(find "${{ needs.plan.outputs.dir }}" -maxdepth 2 -name project.pbxproj -path '*.xcodeproj/*' | sort | head -1)
+            bundle=$(sed -nE 's/^[[:space:]]*PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;/\1/p' "$pbxproj" \
+              | grep -viE 'tests?$|\$\(' | sort | head -1)
+          fi
+          status=0
+          python3 .github/scripts/xcode_cloud.py start --bundle-id "$bundle" --branch "$GITHUB_REF_NAME" \
+            --workflow "$XCODE_CLOUD_WORKFLOW" || status=$?
+          rm -rf "$RUNNER_TEMP/asc"
+          if [ "$status" -eq 0 ]; then
+            echo "### Xcode Cloud: started a build of $GITHUB_REF_NAME (no GitHub Mac turned up)" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$status" -eq 4 ]; then
+            echo "::notice::Xcode Cloud isn't set up for $bundle yet, so there was no fallback build."
+          else
+            exit "$status"
+          fi
 
   upload:
     needs: plan
-    if: needs.plan.outputs.build == 'true'
+    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.builder != 'xcode-cloud'
     # From April 2027 App Store Connect only accepts builds made with the iOS 27 SDK (Xcode 27) or
     # later. GitHub's macos-26 image tops out at Xcode 26.x, so it can never produce one: Xcode 27
     # is only on the separate xcode-27 image (macOS 27, Apple Silicon). Set the IOS_RUNNER
