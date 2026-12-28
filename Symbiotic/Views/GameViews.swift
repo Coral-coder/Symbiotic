@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The sheets the home screen can open.
 enum HomeSheet: String, Identifiable {
-    case games, wardrobe, goals
+    case games, wardrobe, island, guide, goals
     var id: String { rawValue }
 }
 
@@ -10,6 +10,7 @@ private let gold = Color(hue: 0.13, saturation: 0.7, brightness: 1.0)
 private let rose = Color(hue: 0.96, saturation: 0.55, brightness: 0.98)
 private let sour = Color(hue: 0.8, saturation: 0.6, brightness: 0.75)
 private let leaf = Color(hue: 0.33, saturation: 0.5, brightness: 0.85)
+private let sky = Color(hue: 0.56, saturation: 0.55, brightness: 0.96)
 
 private func gameTint(_ game: MiniGame) -> Color {
     Color(hue: game.hue, saturation: 0.5, brightness: 0.95)
@@ -17,7 +18,7 @@ private func gameTint(_ game: MiniGame) -> Color {
 
 // MARK: - While a game runs
 
-/// Timer, score and streak for Berry Rush; the counting screen and the search bar for Hide and Seek.
+/// HUD overlay for Berry Rush, Hide and Seek, Butterfly Flutter, and Pond Fishing.
 struct GameHUD: View {
     let model: GameModel
 
@@ -27,6 +28,10 @@ struct GameHUD: View {
             RushHUD(model: model)
         case .seek:
             SeekHUD(model: model)
+        case .flutter:
+            FlutterHUD(model: model)
+        case .fish:
+            FishHUD(model: model)
         case nil:
             EmptyView()
         }
@@ -64,24 +69,8 @@ private struct RushHUD: View {
             }
 
             if model.combo >= 2 {
-                HStack(spacing: 6) {
-                    Image(systemName: "flame.fill")
-                        .foregroundStyle(Color.orange)
-                    Text("\(model.combo) in a row")
-                        .font(.system(.subheadline, design: .rounded, weight: .bold))
-                    if multiplier > 1 {
-                        Text("x\(multiplier)")
-                            .font(.system(.subheadline, design: .rounded, weight: .heavy))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(gold))
-                            .foregroundStyle(Color.black.opacity(0.75))
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(.ultraThinMaterial, in: Capsule())
-                .transition(.scale.combined(with: .opacity))
+                ComboBadge(combo: model.combo, multiplier: multiplier)
+                    .transition(.scale.combined(with: .opacity))
             }
 
             Spacer(minLength: 0)
@@ -96,7 +85,7 @@ private struct RushHUD: View {
                         Legend(color: gold, text: "+5")
                         Legend(color: sour, text: "-3")
                     }
-                    Text("Catch them before they spoil. Every 5 in a row adds to your multiplier.")
+                    Text("Catch them before they spoil. Every 5 in a row boosts your multiplier.")
                         .font(.system(.caption, design: .rounded))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -113,6 +102,156 @@ private struct RushHUD: View {
         .padding(.bottom, 16)
         .animation(.spring(duration: 0.35), value: model.combo >= 2)
         .animation(.easeInOut(duration: 0.4), value: model.clock > 39)
+    }
+}
+
+private struct FlutterHUD: View {
+    let model: GameModel
+
+    private var multiplier: Int { min(4, 1 + model.combo / 4) }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(alignment: .top) {
+                Pill(symbol: "timer", text: String(format: "0:%02d", max(0, model.clock)),
+                     tint: model.clock <= 5 ? rose : .primary)
+                    .scaleEffect(model.clock <= 5 ? 1.08 : 1)
+                    .animation(.spring(duration: 0.25), value: model.clock)
+                Spacer()
+                VStack(spacing: 0) {
+                    Text("\(model.score)")
+                        .font(.system(size: 44, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(model.score)))
+                        .animation(.snappy, value: model.score)
+                    Text("BUTTERFLIES")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                Spacer()
+                CloseButton { model.stopGame() }
+            }
+
+            if model.combo >= 2 {
+                ComboBadge(combo: model.combo, multiplier: multiplier)
+                    .transition(.scale.combined(with: .opacity))
+            }
+
+            Spacer(minLength: 0)
+
+            if model.clock > 34 {
+                VStack(spacing: 6) {
+                    Text("Tap a butterfly or glowing ring to dash & leap!")
+                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        .multilineTextAlignment(.center)
+                    Text("Golden Rainbow Swallowtails score 5x and unlock in your Field Guide.")
+                        .font(.system(.caption, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(14)
+                .frame(maxWidth: 360)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .allowsHitTesting(false)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 16)
+        .animation(.spring(duration: 0.35), value: model.combo >= 2)
+        .animation(.easeInOut(duration: 0.4), value: model.clock > 34)
+    }
+}
+
+private struct FishHUD: View {
+    let model: GameModel
+
+    private var statusText: String {
+        switch model.seekPhase {
+        case 1: return "SPLASH! TAP NOW!"
+        case 2: return model.fishLastCatch.isEmpty ? "Caught one!" : "Caught \(model.fishLastCatch)!"
+        case 3: return "It slipped away..."
+        default: return "Wait for the big splash..."
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(alignment: .top) {
+                Pill(symbol: "drop.fill", text: "Cast \(max(1, model.seekRound)) of \(max(1, model.seekRounds))", tint: sky)
+                Spacer()
+                VStack(spacing: 0) {
+                    Text("\(model.score)")
+                        .font(.system(size: 38, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(model.score)))
+                        .animation(.snappy, value: model.score)
+                    Text("SCORE")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                Spacer()
+                CloseButton { model.stopGame() }
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 8) {
+                Image(systemName: model.seekPhase == 1 ? "exclamationmark.circle.fill" : (model.seekPhase == 2 ? "sparkles" : "water.waves"))
+                    .font(.system(size: 18, weight: .heavy))
+                    .foregroundStyle(model.seekPhase == 1 ? Color.black.opacity(0.8) : (model.seekPhase == 2 ? gold : sky))
+                Text(statusText)
+                    .font(.system(model.seekPhase == 1 ? .title3 : .subheadline, design: .rounded, weight: .heavy))
+                    .foregroundStyle(model.seekPhase == 1 ? Color.black.opacity(0.85) : .primary)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(
+                model.seekPhase == 1
+                    ? AnyShapeStyle(gold)
+                    : AnyShapeStyle(.ultraThinMaterial),
+                in: Capsule()
+            )
+            .scaleEffect(model.seekPhase == 1 ? 1.1 : 1.0)
+            .shadow(color: model.seekPhase == 1 ? gold.opacity(0.6) : .clear, radius: 12)
+            .animation(.spring(duration: 0.25, bounce: 0.5), value: model.seekPhase)
+            .allowsHitTesting(false)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 22)
+    }
+}
+
+private struct ComboBadge: View {
+    let combo: Int
+    let multiplier: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "flame.fill")
+                .foregroundStyle(Color.orange)
+            Text("\(combo) in a row")
+                .font(.system(.subheadline, design: .rounded, weight: .bold))
+            if multiplier > 1 {
+                Text("x\(multiplier)")
+                    .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(gold))
+                    .foregroundStyle(Color.black.opacity(0.75))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(.ultraThinMaterial, in: Capsule())
     }
 }
 
@@ -149,7 +288,6 @@ private struct SeekHUD: View {
         .animation(.easeInOut(duration: 0.3), value: model.seekPhase == 0)
     }
 
-    /// Covers the island while Bubble hides.
     private var countdown: some View {
         ZStack {
             LinearGradient(colors: [Color(hue: 0.62, saturation: 0.55, brightness: 0.22),
@@ -171,7 +309,7 @@ private struct SeekHUD: View {
                     .foregroundStyle(gold)
                     .contentTransition(.numericText(countsDown: true))
                     .animation(.snappy, value: model.clock)
-                Text("Bubble is finding a place to hide")
+                Text("Bubble is scurrying behind a bush or rock")
                     .font(.system(.callout, design: .rounded))
                     .foregroundStyle(Color.white.opacity(0.7))
             }
@@ -224,8 +362,8 @@ private struct SeekHUD: View {
     }
 
     private var hint: String {
-        if model.clock >= 25 { return "He's hopping so you can spot him" }
-        if model.clock >= 11 { return "Listen for giggles and look for music notes" }
+        if model.clock >= 22 { return "He's hopping and giggling so you can spot him!" }
+        if model.clock >= 7 { return "Listen for giggles (louder when facing him!) and music notes" }
         return "Look behind bushes and rocks, then tap him. Drag to look around."
     }
 }
@@ -268,7 +406,6 @@ private struct CloseButton: View {
 
 // MARK: - Score popups
 
-/// The "+5"s that float up from Bubble. Ignores touches.
 struct PopupLayer: View {
     let popups: [ScorePopup]
 
@@ -300,16 +437,16 @@ private struct PopupLabel: View {
 
     var body: some View {
         Text(popup.text)
-            .font(.system(size: popup.kind == .gold ? 36 : 30, weight: .heavy, design: .rounded))
+            .font(.system(size: popup.text.count > 6 ? 22 : (popup.kind == .gold ? 34 : 28), weight: .heavy, design: .rounded))
             .foregroundStyle(color)
-            .shadow(color: Color.black.opacity(0.45), radius: 3, y: 2)
+            .shadow(color: Color.black.opacity(0.5), radius: 3, y: 2)
             .scaleEffect(popped ? 1 : 0.4)
-            .offset(y: risen ? -80 : -10)
+            .offset(y: risen ? -82 : -10)
             .opacity(faded ? 0 : 1)
             .onAppear {
                 withAnimation(.spring(duration: 0.3, bounce: 0.5)) { popped = true }
-                withAnimation(.easeOut(duration: 1.1)) { risen = true }
-                withAnimation(.easeIn(duration: 0.45).delay(0.6)) { faded = true }
+                withAnimation(.easeOut(duration: 1.2)) { risen = true }
+                withAnimation(.easeIn(duration: 0.45).delay(0.7)) { faded = true }
             }
     }
 }
@@ -344,12 +481,14 @@ struct ResultsCard: View {
 
                 HStack(spacing: 10) {
                     Stat(symbol: "star.fill", tint: gold, value: "+\(result.stars)", label: "stars")
-                    Stat(symbol: "sparkles", tint: Color(hue: 0.55, saturation: 0.5, brightness: 1.0),
-                         value: "+\(result.xp)", label: "XP")
-                    if result.game == .rush {
+                    Stat(symbol: "sparkles", tint: sky, value: "+\(result.xp)", label: "XP")
+                    switch result.game {
+                    case .rush, .flutter:
                         Stat(symbol: "flame.fill", tint: Color.orange, value: "\(result.bestCombo)", label: "best streak")
-                    } else {
+                    case .seek:
                         Stat(symbol: "eye.fill", tint: leaf, value: "\(result.rounds)", label: "rounds")
+                    case .fish:
+                        Stat(symbol: "fish.fill", tint: sky, value: "\(result.caught)/\(result.rounds)", label: "caught")
                     }
                 }
 
@@ -441,7 +580,7 @@ struct BannerView: View {
     }
 }
 
-// MARK: - Level badge
+// MARK: - Level badge & Icon button
 
 struct LevelBadge: View {
     let progress: PlayerProgress
@@ -471,13 +610,12 @@ struct LevelBadge: View {
                     .monospacedDigit()
             }
         }
-        .frame(width: 56, height: 56)
+        .frame(width: 54, height: 54)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Level \(progress.level), \(into) of \(needed) XP")
     }
 }
 
-/// A round button with an optional count on it.
 struct RoundIconButton: View {
     let symbol: String
     let label: String
@@ -487,9 +625,9 @@ struct RoundIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
+                .frame(width: 42, height: 42)
                 .background(.ultraThinMaterial, in: Circle())
                 .overlay(alignment: .topTrailing) {
                     if count > 0 {
@@ -516,7 +654,7 @@ struct GamesSheet: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 Text("Play with \(name)")
                     .font(.system(.title2, design: .rounded, weight: .heavy))
                     .padding(.top, 8)
@@ -529,20 +667,25 @@ struct GamesSheet: View {
     }
 
     private func card(_ game: MiniGame) -> some View {
-        let best = game == .rush ? model.progress.bestRush : model.progress.bestSeek
-        return VStack(alignment: .leading, spacing: 12) {
+        let best = model.progress.bestScore(for: game)
+        return VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 14) {
                 Image(systemName: game.symbol)
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: 23, weight: .bold))
                     .foregroundStyle(Color.white)
-                    .frame(width: 54, height: 54)
+                    .frame(width: 52, height: 52)
                     .background(gameTint(game), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(game.title)
                         .font(.system(.title3, design: .rounded, weight: .bold))
-                    Text(best > 0 ? "Best \(best)" : "Not played yet")
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Text(best > 0 ? "Best \(best)" : "New!")
+                            .font(.system(.footnote, design: .rounded, weight: .bold))
+                            .foregroundStyle(.secondary)
+                        Text("• \(game.trainsStat)")
+                            .font(.system(.caption, design: .rounded, weight: .semibold))
+                            .foregroundStyle(gameTint(game))
+                    }
                 }
                 Spacer()
             }
@@ -558,7 +701,7 @@ struct GamesSheet: View {
                     .font(.system(.headline, design: .rounded, weight: .bold))
                     .foregroundStyle(Color.white)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 13)
+                    .padding(.vertical, 12)
                     .background(gameTint(game), in: Capsule())
             }
             .buttonStyle(.plain)
@@ -568,20 +711,20 @@ struct GamesSheet: View {
     }
 }
 
-// MARK: - Wardrobe
+// MARK: - Wardrobe (Hats, Body Patterns & Colors)
 
 struct WardrobeSheet: View {
     let model: GameModel
     let creature: Creature
 
-    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12),
-                           GridItem(.flexible(), spacing: 12)]
+    private let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11),
+                           GridItem(.flexible(), spacing: 11)]
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Text("Wardrobe")
+                    Text("Wardrobe & Look")
                         .font(.system(.title2, design: .rounded, weight: .heavy))
                     Spacer()
                     HStack(spacing: 4) {
@@ -593,14 +736,49 @@ struct WardrobeSheet: View {
                     }
                 }
                 .padding(.top, 8)
-                Text("Level up to unlock hats, then buy them with stars.")
-                    .font(.system(.subheadline, design: .rounded))
-                    .foregroundStyle(.secondary)
 
-                LazyVGrid(columns: columns, spacing: 12) {
-                    noneCell
+                // Hats
+                Text("Hats")
+                    .font(.system(.headline, design: .rounded, weight: .bold))
+                LazyVGrid(columns: columns, spacing: 11) {
+                    noneHatCell
                     ForEach(Hat.allCases) { hat in
-                        cell(hat)
+                        hatCell(hat)
+                    }
+                }
+
+                // Body Patterns
+                Text("Jelly Patterns")
+                    .font(.system(.headline, design: .rounded, weight: .bold))
+                LazyVGrid(columns: columns, spacing: 11) {
+                    ForEach(BodyPattern.allCases) { pat in
+                        patternCell(pat)
+                    }
+                }
+
+                // Colors
+                Text("Jelly Colors")
+                    .font(.system(.headline, design: .rounded, weight: .bold))
+                HStack(spacing: 12) {
+                    ForEach(CreaturePalette.all) { pal in
+                        let active = abs(creature.hue - pal.hue) < 2 && abs((creature.hue2 ?? 0) - pal.hue2) < 2
+                        Button {
+                            model.changePalette(pal)
+                        } label: {
+                            Circle()
+                                .fill(LinearGradient(
+                                    colors: [
+                                        Color(hue: pal.hue / 360, saturation: 0.45, brightness: 0.96),
+                                        Color(hue: pal.hue2 / 360, saturation: 0.45, brightness: 0.96),
+                                    ],
+                                    startPoint: .top, endPoint: .bottom))
+                                .frame(width: 40, height: 40)
+                                .overlay(
+                                    Circle().strokeBorder(active ? gold : Color.white.opacity(0.6), lineWidth: active ? 3 : 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(pal.name)
                     }
                 }
             }
@@ -608,7 +786,7 @@ struct WardrobeSheet: View {
         }
     }
 
-    private var noneCell: some View {
+    private var noneHatCell: some View {
         let worn = model.progress.wornHat == 0
         return Button {
             model.wear(nil)
@@ -619,21 +797,12 @@ struct WardrobeSheet: View {
         .buttonStyle(.plain)
     }
 
-    private func cell(_ hat: Hat) -> some View {
+    private func hatCell(_ hat: Hat) -> some View {
         let owned = model.progress.ownedHats.contains(hat.rawValue)
         let worn = model.progress.wornHat == hat.rawValue
         let unlocked = model.progress.level >= hat.level
         let affordable = creature.points >= hat.price
-        let detail: String
-        if worn {
-            detail = "Wearing"
-        } else if owned {
-            detail = "Wear"
-        } else if !unlocked {
-            detail = "Level \(hat.level)"
-        } else {
-            detail = "\(hat.price) stars"
-        }
+        let detail = worn ? "Wearing" : (owned ? "Wear" : (!unlocked ? "Lv \(hat.level)" : "\(hat.price)★"))
         return Button {
             if owned {
                 model.wear(worn ? nil : hat)
@@ -645,33 +814,255 @@ struct WardrobeSheet: View {
                  highlighted: worn, dimmed: !owned && !(unlocked && affordable))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(hat.title), \(detail)")
+    }
+
+    private func patternCell(_ pat: BodyPattern) -> some View {
+        let owned = model.progress.ownedPatterns.contains(pat.rawValue) || pat.price == 0
+        let worn = model.progress.wornPattern == pat.rawValue
+        let unlocked = model.progress.level >= pat.level
+        let affordable = creature.points >= pat.price
+        let detail = worn ? "Wearing" : (owned ? "Wear" : (!unlocked ? "Lv \(pat.level)" : "\(pat.price)★"))
+        return Button {
+            if owned {
+                model.wear(pat)
+            } else if unlocked && affordable {
+                model.buy(pat)
+            }
+        } label: {
+            tile(symbol: unlocked || owned ? pat.symbol : "lock.fill", title: pat.title, detail: detail,
+                 highlighted: worn, dimmed: !owned && !(unlocked && affordable))
+        }
+        .buttonStyle(.plain)
     }
 
     private func tile(symbol: String, title: String, detail: String, highlighted: Bool, dimmed: Bool) -> some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 5) {
             Image(systemName: symbol)
-                .font(.system(size: 26, weight: .semibold))
+                .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(highlighted ? gold : .primary)
-                .frame(height: 34)
+                .frame(height: 30)
             Text(title)
-                .font(.system(.subheadline, design: .rounded, weight: .bold))
+                .font(.system(.caption, design: .rounded, weight: .bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Text(detail)
-                .font(.system(.caption, design: .rounded, weight: .semibold))
+                .font(.system(.caption2, design: .rounded, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
+        .padding(.vertical, 12)
         .background(Color.primary.opacity(highlighted ? 0.12 : 0.06),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(gold, lineWidth: highlighted ? 2.5 : 0)
         )
         .opacity(dimmed ? 0.5 : 1)
+    }
+}
+
+// MARK: - Island Builder (6 Buildable 3D Landmarks)
+
+struct IslandBuilderSheet: View {
+    let model: GameModel
+    let creature: Creature
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Island Builder")
+                            .font(.system(.title2, design: .rounded, weight: .heavy))
+                        Text("Build cozy 3D landmarks on \(creature.name)'s island.")
+                            .font(.system(.subheadline, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Image(systemName: "star.fill")
+                            .foregroundStyle(gold)
+                        Text("\(creature.points)")
+                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .monospacedDigit()
+                    }
+                }
+                .padding(.top, 8)
+
+                ForEach(IslandLandmark.allCases) { landmark in
+                    row(landmark)
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private func row(_ landmark: IslandLandmark) -> some View {
+        let built = model.progress.has(landmark)
+        let unlocked = model.progress.level >= landmark.level
+        let affordable = creature.points >= landmark.price
+
+        return HStack(spacing: 12) {
+            Image(systemName: built ? "checkmark.circle.fill" : (unlocked ? landmark.symbol : "lock.fill"))
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(built ? leaf : (unlocked ? gold : .secondary))
+                .frame(width: 46, height: 46)
+                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(landmark.title)
+                    .font(.system(.headline, design: .rounded, weight: .bold))
+                Text(landmark.blurb)
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            if built {
+                Text("Built")
+                    .font(.system(.caption, design: .rounded, weight: .heavy))
+                    .foregroundStyle(leaf)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(leaf.opacity(0.14), in: Capsule())
+            } else if !unlocked {
+                Text("Lv \(landmark.level)")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(.secondary)
+            } else {
+                Button {
+                    model.build(landmark)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("\(landmark.price)")
+                            .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(affordable ? Color.black.opacity(0.8) : .secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(affordable ? gold : Color.primary.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
+                .disabled(!affordable)
+            }
+        }
+        .padding(14)
+        .background(Color.primary.opacity(built ? 0.08 : 0.05), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+// MARK: - Field Guide & Creature Stats
+
+struct FieldGuideSheet: View {
+    let model: GameModel
+    let creature: Creature
+
+    var body: some View {
+        let foundCount = model.progress.uniqueDiscoveries
+        let totalCount = DiscoveryItem.all.count
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                // Creature Profile & Training Stats
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(creature.name)
+                                .font(.system(.title2, design: .rounded, weight: .heavy))
+                            Text("\(model.progress.stage.title) • \((creature.personality ?? .curious).rawValue.capitalized)")
+                                .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        LevelBadge(progress: model.progress)
+                    }
+                    Text(model.progress.stage.perk)
+                        .font(.system(.caption, design: .rounded, weight: .medium))
+                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 10) {
+                        Fact(symbol: "hare.fill", tint: rose, value: "\(creature.speed)", label: "Speed")
+                        Fact(symbol: "arrow.up.circle.fill", tint: sky, value: "\(creature.strength)", label: "Bounce")
+                        Fact(symbol: "sparkles", tint: gold, value: "\(creature.vitality)", label: "Charm")
+                    }
+                }
+                .padding(16)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .padding(.top, 8)
+
+                // Field Guide Progress
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Island Field Guide")
+                            .font(.system(.title3, design: .rounded, weight: .heavy))
+                        Spacer()
+                        Text("\(foundCount) / \(totalCount)")
+                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .foregroundStyle(gold)
+                            .monospacedDigit()
+                    }
+                    ProgressView(value: Double(foundCount), total: Double(max(1, totalCount)))
+                        .tint(gold)
+                    Text("Tap shiny spots on the island, use the Sniff trick, chase butterflies, and go Pond Fishing to discover every entry!")
+                        .font(.system(.caption, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+
+                ForEach(DiscoveryCategory.allCases) { category in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(category.rawValue, systemImage: category.symbol)
+                            .font(.system(.headline, design: .rounded, weight: .bold))
+                        let items = DiscoveryItem.all.filter { $0.category == category }
+                        ForEach(items) { item in
+                            discoveryRow(item)
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private func discoveryRow(_ item: DiscoveryItem) -> some View {
+        let count = model.progress.discoveries[item.id] ?? 0
+        let discovered = count > 0
+        return HStack(spacing: 12) {
+            Image(systemName: discovered ? item.symbol : "questionmark")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(discovered ? (item.rare ? gold : leaf) : .secondary)
+                .frame(width: 36, height: 36)
+                .background(Color.primary.opacity(0.07), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(discovered ? item.name : "???")
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    if item.rare {
+                        Text("RARE")
+                            .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Color.black.opacity(0.75))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(gold))
+                    }
+                }
+                Text(discovered ? item.note : "Not yet discovered on the island.")
+                    .font(.system(.caption2, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if discovered {
+                Text("x\(count)")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(10)
+        .background(Color.primary.opacity(discovered ? 0.06 : 0.03), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .opacity(discovered ? 1 : 0.65)
     }
 }
 
@@ -701,13 +1092,11 @@ struct GoalsSheet: View {
                 }
                 .padding(.top, 8)
 
-                HStack(spacing: 10) {
-                    Fact(symbol: "flame.fill", tint: Color.orange, value: "\(progress.streak)",
-                         label: progress.streak == 1 ? "day streak" : "days in a row")
-                    Fact(symbol: "cloud.rain.fill", tint: gameTint(.rush), value: "\(progress.bestRush)",
-                         label: "best Rush")
-                    Fact(symbol: "eye.fill", tint: gameTint(.seek), value: "\(progress.bestSeek)",
-                         label: "best Seek")
+                HStack(spacing: 8) {
+                    Fact(symbol: "flame.fill", tint: Color.orange, value: "\(progress.streak)", label: "streak")
+                    Fact(symbol: "cloud.rain.fill", tint: gameTint(.rush), value: "\(progress.bestRush)", label: "Rush")
+                    Fact(symbol: "sparkles", tint: gameTint(.flutter), value: "\(progress.bestFlutter)", label: "Flutter")
+                    Fact(symbol: "drop.fill", tint: gameTint(.fish), value: "\(progress.bestFish)", label: "Fish")
                 }
 
                 Text("Today's goals")

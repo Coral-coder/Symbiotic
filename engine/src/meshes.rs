@@ -12,6 +12,7 @@ pub mod mat {
     pub const PAD: u8 = 5;
     pub const GLOSS: u8 = 6;
     pub const BARK: u8 = 7;
+    pub const EMISSIVE: u8 = 8;
 }
 
 #[derive(Clone, Copy)]
@@ -52,7 +53,7 @@ impl MeshB {
             GpuVert {
                 p: v.p,
                 n: [(n[0] * 127.0) as i8, (n[1] * 127.0) as i8, (n[2] * 127.0) as i8, (sat(v.w) * 127.0) as i8],
-                c: [to_srgb8(v.c[0]), to_srgb8(v.c[1]), to_srgb8(v.c[2]), v.m * 32],
+                c: [to_srgb8(v.c[0]), to_srgb8(v.c[1]), to_srgb8(v.c[2]), v.m.saturating_mul(32)],
             }
         }).collect()
     }
@@ -511,4 +512,218 @@ pub fn berry(m: &mut MeshB, variant: u32) {
 
 pub fn ball(m: &mut MeshB) {
     blob(m, 3, [0.0, 0.0, 0.0], [0.17, 0.17, 0.17], mat::BALL, &|_| 1.0, &|_, _| [1.0, 1.0, 1.0], &|_| 0.0);
+}
+
+/// cozy campfire: stone ring, crossed firewood logs, glowing warm flames
+pub fn campfire(m: &mut MeshB, rng: &mut Rng) {
+    let wood = [0.16, 0.09, 0.05];
+    for k in 0..9 {
+        let a = k as f32 / 9.0 * TAU + rng.r(-0.1, 0.1);
+        let r = rng.r(0.55, 0.65);
+        let sr = rng.r(0.11, 0.17);
+        let seed = rng.next_u32();
+        blob(m, 1, [a.cos() * r, sr * 0.45, a.sin() * r], [sr * 1.15, sr * 0.72, sr], mat::ROCK,
+            &|d| 0.85 + 0.25 * fbm3(d[0] * 2.0, d[1] * 2.0, d[2] * 2.0, 2, seed),
+            &|_, _| [0.32, 0.30, 0.28], &|_| 0.0);
+    }
+    for k in 0..4 {
+        let a = k as f32 / 4.0 * TAU + 0.35;
+        let p0 = [a.cos() * 0.44, 0.07, a.sin() * 0.44];
+        let p1 = [-a.cos() * 0.16, 0.22, -a.sin() * 0.16];
+        tube(m, &[(p0, 0.065), (p1, 0.055)], 6, mat::BARK, true, &|_, _| wood, &|_| 0.0);
+    }
+    // glowing embers and layered teardrop flames
+    blob(m, 1, [0.0, 0.1, 0.0], [0.28, 0.08, 0.28], mat::EMISSIVE, &|_| 1.0, &|_, _| [1.0, 0.32, 0.06], &|_| 0.0);
+    blob(m, 2, [0.0, 0.36, 0.0], [0.18, 0.32, 0.18], mat::EMISSIVE,
+        &|d| 1.0 - 0.55 * d[1].max(0.0),
+        &|_, d| lerp3([1.0, 0.38, 0.05], [1.0, 0.92, 0.35], sat(d[1] * 0.6 + 0.4)),
+        &|p| sat(p[1] * 1.4) * 0.45);
+    for k in 0..3 {
+        let a = k as f32 / 3.0 * TAU + 0.5;
+        blob(m, 1, [a.cos() * 0.12, 0.26, a.sin() * 0.12], [0.1, 0.2, 0.1], mat::EMISSIVE,
+            &|d| 1.0 - 0.5 * d[1].max(0.0), &|_, _| [1.0, 0.62, 0.12], &|p| sat(p[1] * 1.5) * 0.5);
+    }
+}
+
+/// cozy garden lantern post with a warm glowing amber globe
+pub fn lantern(m: &mut MeshB, _rng: &mut Rng) {
+    let wood = [0.22, 0.14, 0.08];
+    let iron = [0.14, 0.13, 0.15];
+    let path = [
+        ([0.0, -0.05, 0.0], 0.055),
+        ([0.0, 0.85, 0.0], 0.045),
+        ([0.03, 1.32, 0.0], 0.038),
+        ([0.16, 1.46, 0.0], 0.03),
+        ([0.32, 1.42, 0.0], 0.025),
+    ];
+    tube(m, &path, 7, mat::BARK, true, &|_, _| wood, &|_| 0.0);
+    // hanging chain & lantern body
+    tube(m, &[([0.32, 1.42, 0.0], 0.012), ([0.32, 1.24, 0.0], 0.012)], 5, mat::PLAIN, false, &|_, _| iron, &|_| 0.0);
+    // little roof cap
+    blob(m, 1, [0.32, 1.22, 0.0], [0.13, 0.05, 0.13], mat::PLAIN, &|d| 1.0 - 0.4 * d[1].max(0.0), &|_, _| iron, &|_| 0.0);
+    // warm glowing glass globe
+    blob(m, 2, [0.32, 1.08, 0.0], [0.095, 0.12, 0.095], mat::EMISSIVE, &|_| 1.0, &|_, d| lerp3([1.0, 0.64, 0.18], [1.0, 0.94, 0.65], sat(d[1] * 0.5 + 0.5)), &|_| 0.0);
+    // bottom finial
+    blob(m, 1, [0.32, 0.95, 0.0], [0.08, 0.03, 0.08], mat::PLAIN, &|_| 1.0, &|_, _| iron, &|_| 0.0);
+}
+
+/// weathered wooden pond dock with pilings and planks
+pub fn dock(m: &mut MeshB, rng: &mut Rng) {
+    let plank_col = [0.34, 0.23, 0.14];
+    let post_col = [0.22, 0.14, 0.08];
+    let mut add_box = |c: V3, h: V3, col: V3, mt: u8| {
+        let cs = [
+            [c[0]-h[0], c[1]-h[1], c[2]-h[2]], [c[0]+h[0], c[1]-h[1], c[2]-h[2]],
+            [c[0]+h[0], c[1]+h[1], c[2]-h[2]], [c[0]-h[0], c[1]+h[1], c[2]-h[2]],
+            [c[0]-h[0], c[1]-h[1], c[2]+h[2]], [c[0]+h[0], c[1]-h[1], c[2]+h[2]],
+            [c[0]+h[0], c[1]+h[1], c[2]+h[2]], [c[0]-h[0], c[1]+h[1], c[2]+h[2]],
+        ];
+        let faces: [([usize; 4], V3); 6] = [
+            ([3, 2, 6, 7], [0.0, 1.0, 0.0]), ([0, 4, 5, 1], [0.0, -1.0, 0.0]),
+            ([4, 7, 6, 5], [0.0, 0.0, 1.0]), ([0, 1, 2, 3], [0.0, 0.0, -1.0]),
+            ([1, 5, 6, 2], [1.0, 0.0, 0.0]), ([0, 3, 7, 4], [-1.0, 0.0, 0.0]),
+        ];
+        for (f, n) in faces {
+            let v0 = m.vert(cs[f[0]], n, col, mt, 0.0);
+            let v1 = m.vert(cs[f[1]], n, col, mt, 0.0);
+            let v2 = m.vert(cs[f[2]], n, col, mt, 0.0);
+            let v3 = m.vert(cs[f[3]], n, col, mt, 0.0);
+            m.quad(v0, v1, v2, v3);
+        }
+    };
+    // stringers under planks (dock extends along +Z from z=0 to z=2.6)
+    for sx in [-0.58f32, 0.58] {
+        add_box([sx, 0.16, 1.3], [0.06, 0.05, 1.3], post_col, mat::BARK);
+    }
+    // 10 wooden planks across
+    for k in 0..10 {
+        let z = 0.14 + k as f32 * 0.255;
+        let kcol = mul(plank_col, rng.r(0.86, 1.12));
+        add_box([0.0, 0.23, z], [0.78, 0.035, 0.105], kcol, mat::BARK);
+    }
+    // 4 vertical pilings, front two taller as mooring posts with a little lantern pearl
+    for &(px, pz, top) in &[(-0.66, 0.35, 0.34), (0.66, 0.35, 0.34), (-0.66, 2.35, 0.72), (0.66, 2.35, 0.72)] {
+        tube(m, &[([px, -0.9, pz], 0.09), ([px, top, pz], 0.085)], 7, mat::BARK, true, &|_, _| post_col, &|_| 0.0);
+    }
+    // cute tiny warm mooring lantern on left front post
+    blob(m, 1, [-0.66, 0.80, 2.35], [0.07, 0.085, 0.07], mat::EMISSIVE, &|_| 1.0, &|_, _| [1.0, 0.78, 0.32], &|_| 0.0);
+}
+
+/// whimsical pastel flower archway
+pub fn arch(m: &mut MeshB, rng: &mut Rng) {
+    let wood = [0.24, 0.16, 0.09];
+    let mut path = vec![];
+    for k in 0..=16 {
+        let t = k as f32 / 16.0;
+        let a = t * PI;
+        let x = a.cos() * 1.35;
+        let y = if t < 0.18 || t > 0.82 {
+            let s = if t < 0.5 { t / 0.18 } else { (1.0 - t) / 0.18 };
+            -0.1 + s * 1.15
+        } else {
+            1.05 + a.sin() * 1.2
+        };
+        let x = if t < 0.18 { 1.35 } else if t > 0.82 { -1.35 } else { x };
+        path.push(([x, y, 0.0], 0.10));
+    }
+    tube(m, &path, 8, mat::BARK, false, &|_, _| wood, &|_| 0.0);
+    // lush leafy & pastel blossom clusters along the arch
+    let blossoms = [[1.0, 0.62, 0.76], [1.0, 0.88, 0.92], [0.98, 0.82, 0.42], [0.76, 0.68, 1.0]];
+    for k in 2..15 {
+        let p = path[k].0;
+        let seed = rng.next_u32();
+        blob(m, 2, add(p, [rng.r(-0.1, 0.1), rng.r(-0.08, 0.12), rng.r(-0.14, 0.14)]), [0.28, 0.24, 0.28], mat::FOLIAGE,
+            &|d| 0.82 + 0.28 * fbm3(d[0] * 3.0, d[1] * 3.0, d[2] * 3.0, 2, seed),
+            &|_, _| [0.13, 0.34, 0.09], &|q| sat(q[1] / 2.4) * 0.4);
+        for _ in 0..3 {
+            let bc = blossoms[rng.i(blossoms.len())];
+            let fp = add(p, [rng.r(-0.24, 0.24), rng.r(-0.18, 0.22), rng.r(-0.22, 0.22)]);
+            blob(m, 1, fp, [0.085, 0.075, 0.085], mat::GLOSS, &|_| 1.0, &|_, _| bc, &|q| sat(q[1] / 2.4) * 0.45);
+        }
+    }
+}
+
+/// cozy starry leaf canopy & fairy lights over Bubble's nest
+pub fn canopy(m: &mut MeshB, rng: &mut Rng) {
+    let wood = [0.26, 0.17, 0.10];
+    let posts = [[-0.92, -0.92], [0.92, -0.92], [0.92, 0.92], [-0.92, 0.92]];
+    for [px, pz] in posts {
+        tube(m, &[([px, -0.1, pz], 0.055), ([px * 0.92, 1.38, pz * 0.92], 0.042)], 6, mat::BARK, true, &|_, _| wood, &|_| 0.0);
+    }
+    // soft domed leaf & petal roof
+    let seed = rng.next_u32();
+    blob(m, 2, [0.0, 1.48, 0.0], [1.28, 0.36, 1.28], mat::FOLIAGE,
+        &|d| if d[1] < -0.1 { 0.8 } else { 0.9 + 0.18 * fbm3(d[0] * 2.5, d[1] * 2.5, d[2] * 2.5, 2, seed) },
+        &|_, d| lerp3([0.14, 0.34, 0.10], [0.24, 0.44, 0.14], sat(d[1] * 0.5 + 0.5)),
+        &|p| sat((p[1] - 1.1) * 0.5) * 0.35);
+    // hanging glowing fairy lights around the eaves
+    for k in 0..8 {
+        let a = k as f32 / 8.0 * TAU + 0.2;
+        let r = 1.02;
+        let col = if k % 2 == 0 { [1.0, 0.84, 0.42] } else { [1.0, 0.65, 0.82] };
+        blob(m, 1, [a.cos() * r, 1.26 - (k % 2) as f32 * 0.06, a.sin() * r], [0.055, 0.065, 0.055], mat::EMISSIVE, &|_| 1.0, &|_, _| col, &|_| 0.15);
+    }
+}
+
+/// shimmering meadow wind chimes / music stand
+pub fn chimes(m: &mut MeshB, _rng: &mut Rng) {
+    let wood = [0.30, 0.20, 0.11];
+    let gold = [1.0, 0.80, 0.28];
+    tube(m, &[([-0.55, -0.05, 0.0], 0.045), ([-0.48, 1.42, 0.0], 0.036)], 6, mat::BARK, true, &|_, _| wood, &|_| 0.0);
+    tube(m, &[([0.55, -0.05, 0.0], 0.045), ([0.48, 1.42, 0.0], 0.036)], 6, mat::BARK, true, &|_, _| wood, &|_| 0.0);
+    tube(m, &[([-0.58, 1.38, 0.0], 0.04), ([0.58, 1.38, 0.0], 0.04)], 6, mat::BARK, true, &|_, _| wood, &|_| 0.0);
+    // 5 golden chime pipes of graduated length
+    for k in 0..5 {
+        let x = (k as f32 - 2.0) * 0.18;
+        let len_ = 0.42 + (2.0 - (k as f32 - 2.0).abs()) * 0.14;
+        tube(m, &[([x, 1.32, 0.0], 0.022), ([x, 1.32 - len_, 0.0], 0.022)], 7, mat::GLOSS, true, &|_, _| gold, &|p| sat((1.35 - p[1]) * 1.1) * 0.4);
+    }
+    // little glowing crystal pendant in the middle
+    blob(m, 1, [0.0, 0.56, 0.0], [0.06, 0.09, 0.06], mat::EMISSIVE, &|_| 1.0, &|_, _| [0.65, 0.92, 1.0], &|_| 0.45);
+}
+
+/// island forageables & buried treasures:
+/// 0 pearly seashell, 1 glowing mushroom, 2 star clover blossom, 3 golden acorn, 4 buried treasure mound
+pub fn forage(m: &mut MeshB, rng: &mut Rng, kind: u32) {
+    match kind {
+        0 => { // pearly seashell
+            blob(m, 2, [0.0, 0.09, 0.0], [0.16, 0.09, 0.14], mat::GLOSS,
+                &|d| 0.85 + 0.15 * (d[0].atan2(d[2]) * 7.0).sin().abs(),
+                &|_, d| lerp3([0.98, 0.72, 0.78], [1.0, 0.96, 0.92], sat(d[1] * 0.5 + 0.5)), &|_| 0.0);
+            blob(m, 1, [0.0, 0.16, 0.02], [0.045, 0.045, 0.045], mat::EMISSIVE, &|_| 1.0, &|_, _| [1.0, 0.95, 0.85], &|_| 0.0);
+        }
+        1 => { // bioluminescent turquoise mushroom
+            tube(m, &[([0.0, -0.02, 0.0], 0.04), ([0.0, 0.16, 0.0], 0.032)], 7, mat::PLAIN, false, &|_, _| [0.85, 0.95, 0.92], &|_| 0.0);
+            blob(m, 2, [0.0, 0.19, 0.0], [0.15, 0.09, 0.15], mat::EMISSIVE,
+                &|d| if d[1] < -0.15 { 0.65 } else { 1.0 },
+                &|_, d| lerp3([0.16, 0.78, 0.82], [0.65, 1.0, 0.88], sat(d[1] * 0.5 + 0.5)), &|_| 0.0);
+        }
+        2 => { // star clover blossom
+            for k in 0..4 {
+                let a = k as f32 / 4.0 * TAU + 0.4;
+                blob(m, 1, [a.cos() * 0.1, 0.07, a.sin() * 0.1], [0.085, 0.03, 0.085], mat::GLOSS, &|_| 1.0, &|_, _| [0.22, 0.78, 0.34], &|_| 0.15);
+            }
+            blob(m, 1, [0.0, 0.13, 0.0], [0.065, 0.065, 0.065], mat::EMISSIVE, &|_| 1.0, &|_, _| [1.0, 0.88, 0.35], &|_| 0.2);
+        }
+        3 => { // golden acorn
+            blob(m, 2, [0.0, 0.11, 0.0], [0.10, 0.12, 0.10], mat::GLOSS, &|_| 1.0, &|_, _| [0.95, 0.72, 0.18], &|_| 0.0);
+            blob(m, 2, [0.0, 0.18, 0.0], [0.12, 0.065, 0.12], mat::BARK, &|_| 1.0, &|_, _| [0.32, 0.20, 0.09], &|_| 0.0);
+            blob(m, 1, [0.0, 0.25, 0.0], [0.025, 0.04, 0.025], mat::EMISSIVE, &|_| 1.0, &|_, _| [1.0, 0.9, 0.4], &|_| 0.0);
+        }
+        _ => { // buried treasure mound: soft dirt bump with a glowing golden star/chest corner peeking out
+            let seed = rng.next_u32();
+            blob(m, 2, [0.0, 0.04, 0.0], [0.34, 0.13, 0.34], mat::PLAIN,
+                &|d| 0.88 + 0.2 * fbm3(d[0] * 3.0, d[1] * 3.0, d[2] * 3.0, 2, seed),
+                &|_, _| [0.34, 0.23, 0.14], &|_| 0.0);
+            blob(m, 1, [0.04, 0.15, 0.02], [0.09, 0.07, 0.09], mat::EMISSIVE, &|_| 1.0, &|_, _| [1.0, 0.82, 0.25], &|_| 0.0);
+        }
+    }
+}
+
+/// cute red-and-white pond fishing bobber
+pub fn bobber(m: &mut MeshB) {
+    blob(m, 2, [0.0, 0.0, 0.0], [0.10, 0.10, 0.10], mat::GLOSS, &|_| 1.0,
+        &|_, d| if d[1] > 0.0 { [0.95, 0.22, 0.26] } else { [0.98, 0.96, 0.92] }, &|_| 0.0);
+    tube(m, &[([0.0, 0.08, 0.0], 0.016), ([0.0, 0.24, 0.0], 0.012)], 6, mat::PLAIN, true, &|_, _| [0.98, 0.95, 0.9], &|_| 0.0);
+    blob(m, 1, [0.0, 0.25, 0.0], [0.032, 0.032, 0.032], mat::EMISSIVE, &|_| 1.0, &|_, _| [1.0, 0.86, 0.28], &|_| 0.0);
 }

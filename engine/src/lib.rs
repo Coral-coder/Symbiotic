@@ -155,7 +155,26 @@ pub extern "C" fn sym_engine_is_sleeping(engine: *mut SymEngine) -> i32 {
 #[no_mangle]
 pub extern "C" fn sym_engine_fps(engine: *mut SymEngine) -> f32 { let mut out = 0.0; with(engine, |e| out = e.fps); out }
 #[no_mangle]
-pub extern "C" fn sym_engine_set_accessory(engine: *mut SymEngine, accessory: i32) { with(engine, |e| e.game.accessory = accessory.clamp(0, 5) as u32) }
+pub extern "C" fn sym_engine_set_accessory(engine: *mut SymEngine, accessory: i32) { with(engine, |e| e.game.accessory = accessory.clamp(0, 8) as u32) }
+#[no_mangle]
+pub extern "C" fn sym_engine_set_appearance(engine: *mut SymEngine, pattern: i32, stage: i32) {
+    with(engine, |e| {
+        e.game.pattern = pattern.clamp(0, 4) as u32;
+        e.game.stage = stage.clamp(0, 3) as u32;
+    })
+}
+#[no_mangle]
+pub extern "C" fn sym_engine_set_stats(engine: *mut SymEngine, speed_mult: f32, bounce_mult: f32, charm_mult: f32) {
+    with(engine, |e| {
+        if speed_mult.is_finite() { e.game.speed_mult = speed_mult.clamp(0.8, 1.6); }
+        if bounce_mult.is_finite() { e.game.bounce_mult = bounce_mult.clamp(0.8, 1.6); }
+        if charm_mult.is_finite() { e.game.charm_mult = charm_mult.clamp(0.8, 1.8); }
+    })
+}
+#[no_mangle]
+pub extern "C" fn sym_engine_set_decor(engine: *mut SymEngine, decor_mask: u32) {
+    with(engine, |e| e.game.decor_mask = decor_mask)
+}
 
 /// what a mini-game is doing, for the app's game screen (see SymPlayState in the header)
 #[repr(C)]
@@ -163,6 +182,7 @@ pub struct SymPlayState {
     pub game: i32, pub score: i32, pub combo: i32, pub best_combo: i32, pub caught: i32,
     pub round: i32, pub rounds: i32, pub phase: i32, pub last_gain: i32,
     pub time_left: f32, pub bubble_x: f32, pub bubble_y: f32, pub bubble_visible: i32,
+    pub last_item: i32, pub rally: i32, pub hint_proximity: f32,
 }
 #[no_mangle]
 pub extern "C" fn sym_engine_play_state(engine: *mut SymEngine, out: *mut SymPlayState) {
@@ -171,13 +191,105 @@ pub extern "C" fn sym_engine_play_state(engine: *mut SymEngine, out: *mut SymPla
         let g = &e.game;
         let head = math::add(g.body_center(), [0.0, 0.5, 0.0]);
         let (x, y, vis) = g.to_screen(head);
-        let time_left = match g.play { game::Play::Rush => g.play_t, game::Play::Seek => g.seek_t, game::Play::None => 0.0 };
+        let (game_id, round, rounds, phase, time_left) = match g.play {
+            game::Play::None => (0, 0, 0, 0, 0.0),
+            game::Play::Rush => (1, 0, 0, 0, g.play_t),
+            game::Play::Seek => (2, g.seek_round as i32, game::SEEK_ROUNDS as i32, g.seek_phase as i32, g.seek_t),
+            game::Play::Flutter => (3, 0, 0, 0, g.play_t),
+            game::Play::Fish => (4, g.fish_round as i32, game::FISH_ROUNDS as i32, g.fish_phase as i32, g.fish_t),
+        };
         let s = SymPlayState {
-            game: match g.play { game::Play::None => 0, game::Play::Rush => 1, game::Play::Seek => 2 },
+            game: game_id,
             score: g.score, combo: g.combo as i32, best_combo: g.best_combo as i32, caught: g.caught as i32,
-            round: g.seek_round as i32, rounds: game::SEEK_ROUNDS as i32, phase: g.seek_phase as i32, last_gain: g.last_gain,
+            round, rounds, phase, last_gain: g.last_gain,
             time_left, bubble_x: x, bubble_y: y, bubble_visible: vis as i32,
+            last_item: g.last_item as i32, rally: g.rally as i32, hint_proximity: g.hint_proximity,
         };
         unsafe { out.write(s) };
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn world_and_new_gameplay_loops_run_cleanly() {
+        let w = World::new(42, 1);
+        let mut g = Game::new(&w, 0.5);
+        assert!(!g.forage.is_empty(), "forageables should spawn on the island");
+        // test decor ambient
+        g.decor_mask = 0b111111;
+        for _ in 0..30 { g.step(&w, 1.0 / 60.0); }
+        // test tricks 1..=5
+        for trick in 11..=15 {
+            g.action(&w, trick);
+            assert_ne!(g.events & game::EV_TRICK, 0);
+            g.events = 0;
+            for _ in 0..20 { g.step(&w, 1.0 / 60.0); }
+        }
+        // test Butterfly Flutter
+        g.action(&w, 9);
+        assert_eq!(g.play, game::Play::Flutter);
+        assert!(!g.flutter.is_empty());
+        for _ in 0..30 { g.step(&w, 1.0 / 60.0); }
+        g.action(&w, 7);
+        assert_eq!(g.play, game::Play::None);
+        // test Pond Fishing bite & catch
+        g.action(&w, 10);
+        assert_eq!(g.play, game::Play::Fish);
+        assert!(g.bobber.is_some());
+        let mut saw_bite = false;
+        for _ in 0..600 {
+            g.step(&w, 1.0 / 60.0);
+            if g.fish_phase == 1 {
+                saw_bite = true;
+                g.touch(&w, 0, 1, 100.0, 100.0, 390.0, 844.0);
+                g.touch(&w, 2, 1, 100.0, 100.0, 390.0, 844.0);
+                break;
+            }
+        }
+        assert!(saw_bite, "fishing should reach bite phase");
+        assert_eq!(g.fish_phase, 2, "tapping during bite should catch the fish");
+        assert!(g.score > 0);
+        assert!((16..=20).contains(&g.last_item));
+    }
+
+    #[test]
+    fn all_procedural_meshes_build_without_panic() {
+        let defs = world::mesh_defs();
+        for (k, def) in defs.iter().enumerate() {
+            let mut m = meshes::MeshB::new();
+            let mut rng = math::Rng::new(1234 + k as u64 * 97);
+            match def.kind {
+                world::Mk::Oak => meshes::oak(&mut m, &mut rng, 1.0),
+                world::Mk::Pine => meshes::pine(&mut m, &mut rng),
+                world::Mk::Birch => meshes::birch(&mut m, &mut rng),
+                world::Mk::Bush => meshes::bush(&mut m, &mut rng, None),
+                world::Mk::BerryBush => meshes::bush(&mut m, &mut rng, Some([0.55, 0.03, 0.1])),
+                world::Mk::Rock => meshes::rock(&mut m, &mut rng, 1.0),
+                world::Mk::FlatRock => meshes::rock(&mut m, &mut rng, 0.45),
+                world::Mk::Flower(f) => meshes::flower(&mut m, &mut rng, f),
+                world::Mk::Mushroom(red) => meshes::mushroom(&mut m, &mut rng, red),
+                world::Mk::Reeds => meshes::reeds(&mut m, &mut rng),
+                world::Mk::Lily(b) => meshes::lily(&mut m, &mut rng, b),
+                world::Mk::Log => meshes::log(&mut m, &mut rng),
+                world::Mk::Fern => meshes::fern(&mut m, &mut rng),
+                world::Mk::Nest => meshes::nest(&mut m, &mut rng),
+                world::Mk::Berry => meshes::berry(&mut m, def.variant),
+                world::Mk::Ball => meshes::ball(&mut m),
+                world::Mk::Campfire => meshes::campfire(&mut m, &mut rng),
+                world::Mk::Lantern => meshes::lantern(&mut m, &mut rng),
+                world::Mk::Dock => meshes::dock(&mut m, &mut rng),
+                world::Mk::Arch => meshes::arch(&mut m, &mut rng),
+                world::Mk::Canopy => meshes::canopy(&mut m, &mut rng),
+                world::Mk::Chimes => meshes::chimes(&mut m, &mut rng),
+                world::Mk::Forage(fk) => meshes::forage(&mut m, &mut rng, fk),
+                world::Mk::Bobber => meshes::bobber(&mut m),
+            }
+            assert!(!m.v.is_empty(), "mesh {:?} should have vertices", def.kind);
+            assert!(!m.i.is_empty(), "mesh {:?} should have indices", def.kind);
+            let _ = m.gpu();
+        }
+    }
 }

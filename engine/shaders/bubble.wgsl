@@ -250,7 +250,7 @@ fn acc(p: vec3f) -> vec2f {
     r = vec2f(cone, select(6., 7., fract(c.y * 16. + .3) < .5));
     let pom = length(c - vec3f(0., .12, 0.)) - .03;
     if (pom < r.x) { r = vec2f(pom, 8.); }
-  } else { // a little golden crown
+  } else if (kind == 5u) { // a little golden crown
     let c = a - vec3f(0., .015, 0.);
     let ang = atan2(c.z, c.x);
     let tri = abs(fract(ang * 5. / 6.2831853) - .5) * 2.;
@@ -259,6 +259,27 @@ fn acc(p: vec3f) -> vec2f {
     r = vec2f(band, 9.);
     let gem = length(c - vec3f(0., .0, .097)) - .018;
     if (gem < r.x) { r = vec2f(gem, 10.); }
+  } else if (kind == 6u) { // starry wizard hat
+    let c = rotz(a - vec3f(.01, .06, -.01), -.16);
+    let brim = sd_ell(c + vec3f(0., .065, 0.), vec3f(.165, .016, .165));
+    let bent = c - vec3f(max(c.y, 0.) * max(c.y, 0.) * .7, 0., 0.);
+    let cone = sd_ccone(bent - vec3f(0., .03, 0.), .12, .105, .012);
+    let band_ = max(cone - .004, abs(c.y + .04) - .018);
+    r = vec2f(min(brim, cone), 11.);
+    if (band_ < r.x + .001) { r = vec2f(band_, 9.); }
+    let star = length(c - vec3f(.03, .145, 0.)) - .022;
+    if (star < r.x) { r = vec2f(star, 8.); }
+  } else if (kind == 7u) { // floating angel halo
+    let bob = sin(b.c.w * 3.2) * .015;
+    let c = rotx(a - vec3f(0., .13 + bob, -.01), .14);
+    let q = vec2f(length(c.xz) - .115, c.y);
+    r = vec2f(length(q) - .017, 12.);
+  } else { // cozy toadstool beret
+    let c = rotz(a - vec3f(.04, .035, .01), -.28);
+    let cap = sd_ell(c, vec3f(.15, .06, .145));
+    let stem = sd_ell(c - vec3f(0., .062, 0.), vec3f(.018, .025, .018));
+    let dots = sin(c.x * 46.) * sin(c.z * 46.) > .55 && c.y > .0;
+    r = vec2f(min(cap, stem), select(13., 7., dots));
   }
   return r;
 }
@@ -274,7 +295,33 @@ fn acc_col(id: f32, lp: vec3f) -> vec3f {
     case 7u: { return vec3f(1., .96, .9); }
     case 8u: { return vec3f(1., .92, .6); }
     case 9u: { return vec3f(1., .72, .2); }
+    case 10u: { return vec3f(.9, .08, .25); }
+    case 11u: { return vec3f(.18, .15, .48); }
+    case 12u: { return vec3f(1.4, 1.15, .45); }
+    case 13u: { return vec3f(.86, .14, .18); }
     default: { return vec3f(.9, .08, .25); }
+  }
+}
+
+fn body_pattern(lp: vec3f, pat: u32) -> f32 {
+  if (pat == 0u) { return 0.; }
+  let q = lp / max(b.shape.xyz, vec3f(.1));
+  if (pat == 1u) { // soft polka dots
+    let cell = fract(q * 2.4 + .5) - .5;
+    return ss(.26, .16, length(cell));
+  } else if (pat == 2u) { // cozy pastel candy stripes
+    return ss(.25, .65, sin(q.y * 16. + q.x * 1.5));
+  } else if (pat == 3u) { // dreamy soft clouds
+    let w = sin(q.x * 5.2 + q.z * 3.1) * cos(q.y * 4.4 - q.z * 3.8);
+    let w2 = sin(q.x * 9. - q.y * 6. + 1.3) * .35;
+    return ss(.18, .55, w + w2);
+  } else { // tiny sweet heart motifs around the sides/back
+    let ang = atan2(q.x, q.z);
+    let u = fract(ang * 6. / 6.2831853 + .5) - .5;
+    let v = fract(q.y * 2.2 + .5) - .5;
+    let p2 = vec2f(abs(u) * 3.2, -v * 3.2 + .18);
+    let hd = length(p2 - vec2f(.25, .25) * sat((p2.x + p2.y) * 2.)) - .36;
+    return ss(.06, -.06, hd) * ss(.65, .25, abs(q.y));
   }
 }
 
@@ -304,17 +351,27 @@ struct FO { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 }
   let n = qrot(b.q, ln);
   let v = -qrot(b.q, rd);
 
-  // colour: a top to bottom gradient, accent on the legs and feet
+  // colour: a top to bottom gradient, optional pattern, accent on the legs and feet
   let db = body_sd(lp); let dl = legs_sd(lp);
   let legk = ss(-.015, .05, db - dl);
   var alb = mix(b.col2.rgb, b.col1.rgb, ss(-b.shape.y * .9, b.shape.y * .8, lp.y));
+  let pat = u32(b.col2.w + .5);
+  let pk = body_pattern(lp, pat) * (1. - legk) * .42;
+  let pcol = select(b.col3.rgb, vec3f(.99, .97, .94), pat == 3u);
+  alb = mix(alb, pcol, pk);
   alb = mix(alb, b.col3.rgb, legk * .55);
   var face = paint_face(lp);
   alb = mix(alb, face.col, face.k);
   // a hat or flower: its own colour, no jelly glow through it
   let ac = acc(lp);
   let on_acc = ac.x < jelly(lp);
-  if (on_acc) { alb = acc_col(ac.y, lp); face.k = 1.; face.gloss = select(.3, 1.5, ac.y > 8.5); }
+  var acc_glow = 0.;
+  if (on_acc) {
+    alb = acc_col(ac.y, lp);
+    face.k = 1.;
+    face.gloss = select(.3, 1.5, ac.y > 8.5);
+    if (ac.y > 11.5 && ac.y < 12.5) { acc_glow = 1.4; }
+  }
 
   // light
   let l = g.sun.xyz;
@@ -345,6 +402,15 @@ struct FO { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 }
   let rr = reflect(-v, n);
   col += sky_base(rr) * fres * .45 * mix(.5, 1., occ);
   col += b.col1.rgb * fres * .35 * (sky + key * .2);
+  // radiant stage or combo fever shimmer
+  let stage = b.col3.w;
+  let fever = b.face4.z;
+  let shimmer = max(sat((stage - 1.5) * .5) * .32, fever * .65);
+  if (shimmer > .01) {
+    let gold_rim = vec3f(1., .88, .48);
+    col += gold_rim * fres * shimmer * (.8 + .25 * sin(b.c.w * 6. + lp.y * 10.)) * (1. - face.k * .7);
+  }
+  if (acc_glow > 0.) { col += alb * acc_glow; }
   // a soft glow at night, stronger when happy
   col += b.col1.rgb * b.col1.w * g.sun_col.w * (.25 + .75 * thin) * (1. - face.k);
   col = haze(col, wp);

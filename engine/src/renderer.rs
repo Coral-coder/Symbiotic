@@ -82,6 +82,8 @@ pub struct Renderer {
     water_vb: wgpu::Buffer, water_ib: wgpu::Buffer, water_n: u32,
     part_buf: wgpu::Buffer, part_cap: usize, parts: Vec<InstG>,
     berry_mesh: usize, ball_mesh: usize,
+    campfire_mesh: usize, lantern_mesh: usize, dock_mesh: usize, arch_mesh: usize, canopy_mesh: usize, chimes_mesh: usize,
+    forage_mesh: usize, bobber_mesh: usize,
     // world facts for uniforms
     pond: [f32; 4],
     pub hues: [f32; 3],
@@ -266,6 +268,14 @@ impl Renderer {
                 Mk::Nest => meshes::nest(&mut m, &mut rng),
                 Mk::Berry => meshes::berry(&mut m, def.variant),
                 Mk::Ball => meshes::ball(&mut m),
+                Mk::Campfire => meshes::campfire(&mut m, &mut rng),
+                Mk::Lantern => meshes::lantern(&mut m, &mut rng),
+                Mk::Dock => meshes::dock(&mut m, &mut rng),
+                Mk::Arch => meshes::arch(&mut m, &mut rng),
+                Mk::Canopy => meshes::canopy(&mut m, &mut rng),
+                Mk::Chimes => meshes::chimes(&mut m, &mut rng),
+                Mk::Forage(fk) => meshes::forage(&mut m, &mut rng, fk),
+                Mk::Bobber => meshes::bobber(&mut m),
             }
             let radius = m.v.iter().map(|v| len(v.p)).fold(0.1f32, f32::max);
             let small = matches!(def.kind, Mk::Flower(_) | Mk::Mushroom(_) | Mk::Fern | Mk::Reeds | Mk::Lily(_));
@@ -277,7 +287,7 @@ impl Renderer {
         let vb = d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("props vb"), contents: bytemuck::cast_slice(&verts), usage: wgpu::BufferUsages::VERTEX });
         let ib = d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("props ib"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX });
         let insts: Vec<Vec<InstG>> = world.insts.iter().map(|l| l.iter().map(|i| [i.p[0], i.p[1], i.p[2], i.s, i.q[0], i.q[1], i.q[2], i.q[3], i.tint[0], i.tint[1], i.tint[2], i.ph]).collect()).collect();
-        let total: usize = insts.iter().map(|l| l.len()).sum::<usize>() + 8;
+        let total: usize = insts.iter().map(|l| l.len()).sum::<usize>() + 48;
         let inst_cap = total * 2;
         let inst_buf = d.create_buffer(&wgpu::BufferDescriptor { label: Some("instances"), size: (inst_cap * 48) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
 
@@ -297,6 +307,10 @@ impl Renderer {
             terr_n: ti.len() as u32, terr_ib, vb, ib, meshes, insts, inst_buf, inst_cap, scratch: Vec::with_capacity(inst_cap),
             water_n: wi.len() as u32, water_vb, water_ib, part_buf, part_cap, parts: Vec::with_capacity(part_cap),
             berry_mesh: mesh_index(Mk::Berry, 0), ball_mesh: mesh_index(Mk::Ball, 0),
+            campfire_mesh: mesh_index(Mk::Campfire, 0), lantern_mesh: mesh_index(Mk::Lantern, 0),
+            dock_mesh: mesh_index(Mk::Dock, 0), arch_mesh: mesh_index(Mk::Arch, 0),
+            canopy_mesh: mesh_index(Mk::Canopy, 0), chimes_mesh: mesh_index(Mk::Chimes, 0),
+            forage_mesh: mesh_index(Mk::Forage(0), 0), bobber_mesh: mesh_index(Mk::Bobber, 0),
             pond: [world.pond_r, world.pond_level, world.pond_c[0], world.pond_c[1]],
             hues: [195.0, 170.0, 320.0],
             dyn_t: 0.0, dyn_n: 0, dyn_sum: 0.0, dyn_cool: 3.0,
@@ -330,7 +344,7 @@ impl Renderer {
 
     pub fn present(&self, f: wgpu::SurfaceTexture) { self.queue.present(f); }
 
-    pub fn render<'a>(&'a mut self, game: &Game, _world: &World, needs_glow: f32, out: &'a wgpu::TextureView) {
+    pub fn render<'a>(&'a mut self, game: &Game, world: &World, needs_glow: f32, out: &'a wgpu::TextureView) {
         let t = game.t;
         let cam = &game.cam;
         let (rw, rh) = (self.targets.w as f32, self.targets.h as f32);
@@ -386,6 +400,43 @@ impl Renderer {
         let mut dynamic: Vec<(usize, InstG)> = vec![];
         if let Some((p, _, _)) = game.berry { dynamic.push((self.berry_mesh, [p[0], p[1], p[2], 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0])); }
         if let Some((p, _, q, _)) = game.ball { dynamic.push((self.ball_mesh, [p[0], p[1], p[2], 1.0, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, 0.0])); }
+        if let Some(bp) = game.bobber { dynamic.push((self.bobber_mesh, [bp[0], bp[1], bp[2], 1.15, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0])); }
+        // Built cozy island landmarks!
+        let dm = game.decor_mask;
+        if (dm & 1) != 0 {
+            let p = world.campfire_pos;
+            dynamic.push((self.campfire_mesh, [p[0], p[1] - 0.04, p[2], 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.1]));
+        }
+        if (dm & 2) != 0 {
+            for (k, &(lp, yaw)) in world.lantern_spots.iter().enumerate() {
+                let q = q_yaw(yaw);
+                dynamic.push((self.lantern_mesh, [lp[0], lp[1] - 0.04, lp[2], 1.0, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, k as f32 * 0.25]));
+            }
+        }
+        if (dm & 4) != 0 {
+            let p = world.dock_pos; let q = q_yaw(world.dock_yaw);
+            dynamic.push((self.dock_mesh, [p[0], p[1], p[2], 1.0, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, 0.0]));
+        }
+        if (dm & 8) != 0 {
+            let p = world.arch_pos; let q = q_yaw(world.arch_yaw);
+            dynamic.push((self.arch_mesh, [p[0], p[1] - 0.05, p[2], 1.0, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, 0.3]));
+        }
+        if (dm & 16) != 0 {
+            let p = world.nest;
+            dynamic.push((self.canopy_mesh, [p[0], p[1] - 0.04, p[2], 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.5]));
+        }
+        if (dm & 32) != 0 {
+            let p = world.chimes_pos; let q = q_yaw(world.chimes_yaw);
+            dynamic.push((self.chimes_mesh, [p[0], p[1] - 0.04, p[2], 1.0, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, 0.7]));
+        }
+        // Sparkling island forageables & buried treasure mounds (shown during free roam)
+        if game.play == crate::game::Play::None {
+            for f in &game.forage {
+                let q = q_yaw(f.spin + if f.mesh_kind == 4 { 0.0 } else { game.t * 0.65 });
+                let bob = if f.mesh_kind == 4 { 0.0 } else { (game.t * 2.4 + f.spin).sin() * 0.03 };
+                dynamic.push((self.forage_mesh + f.mesh_kind.min(4) as usize, [f.p[0], f.p[1] + bob, f.p[2], 1.15, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, f.spin]));
+            }
+        }
         // Berry Rush: big bright berries that spin as they fall and pulse when they are about to spoil
         for b in &game.rush {
             let left = crate::game::berry_life(b.kind) - b.ground_t;
@@ -440,6 +491,35 @@ impl Renderer {
                 (0.42 + 0.5 * h, 0.35 + 0.6 * (1.0 - h))
             };
             self.parts.push([b.p[0], b.ground + 0.04, b.p[2], size, col[0], col[1], col[2], a, crate::game::P_RING as f32, 0.0, 0.5, if b.landed { 1.0 } else { 0.0 }]);
+        }
+        // Butterfly Flutter: big bright butterflies + ground shadow/target rings so players know where to dash!
+        for b in &game.flutter {
+            if self.parts.len() + 2 >= self.part_cap { break; }
+            let size = if b.rare { 0.22 } else { 0.16 };
+            self.parts.push([b.p[0], b.p[1], b.p[2], size, b.col[0], b.col[1], b.col[2], 1.0, crate::game::P_BUTTERFLY as f32, (b.phase * 2.0).sin() * 0.35, 0.5, b.phase]);
+            let g = world.height(b.p[0], b.p[2]);
+            self.parts.push([b.p[0], g + 0.04, b.p[2], if b.rare { 0.42 } else { 0.32 }, b.col[0], b.col[1], b.col[2], 0.78, crate::game::P_RING as f32, 0.0, 0.5, 1.0]);
+        }
+        // Pond Fishing: bright pulsing golden ring around bobber during a BITE!
+        if game.play == crate::game::Play::Fish {
+            if let Some(bp) = game.bobber {
+                if self.parts.len() < self.part_cap {
+                    let bite = game.fish_phase == 1;
+                    let col = if bite { [1.0, 0.86, 0.25] } else { [0.75, 0.92, 1.0] };
+                    let sz = if bite { 0.55 + (t * 14.0).sin().abs() * 0.22 } else { 0.24 };
+                    self.parts.push([bp[0], world.pond_level + 0.03, bp[2], sz, col[0], col[1], col[2], if bite { 0.95 } else { 0.4 }, crate::game::P_RING as f32, 0.0, 0.5, if bite { 1.0 } else { 0.0 }]);
+                }
+            }
+        }
+        // Subtle glowing ring under nearby island forageables so players spot them while exploring
+        if game.play == crate::game::Play::None {
+            for f in &game.forage {
+                if self.parts.len() >= self.part_cap { break; }
+                if len2(f.p[0] - game.pos[0], f.p[2] - game.pos[2]) < 16.0 {
+                    let col = if f.mesh_kind == 4 { [1.0, 0.84, 0.3] } else { [0.8, 1.0, 0.88] };
+                    self.parts.push([f.p[0], f.p[1] + 0.03, f.p[2], 0.34, col[0], col[1], col[2], 0.48, crate::game::P_RING as f32, 0.0, 0.5, 1.0]);
+                }
+            }
         }
         let day = 1.0 - lt.night;
         for c in &game.critters {
@@ -511,32 +591,34 @@ impl Renderer {
     fn bubble_uniform(&self, game: &Game, c: V3, q: Q, glow: f32) -> BU {
         let qi = [-q[0], -q[1], -q[2], q[3]];
         let sq = game.sq;
-        let base = [0.36, 0.31, 0.34];
+        // growth stage slightly scales Bubble from adorable tiny Baby (0.90) up to Radiant Buddy (1.12)
+        let stage_s = [0.91f32, 1.0, 1.06, 1.12][game.stage.min(3) as usize];
+        let base = [0.36 * stage_s, 0.31 * stage_s, 0.34 * stage_s];
         let sxz = 1.0 / sq.max(0.3).sqrt();
         let shape = [base[0] * sxz, base[1] * sq, base[2] * sxz];
         let sleep = game.sleep_k;
         let mut feet = [[0.0f32; 4]; 4];
         let mut hips = [[0.0f32; 4]; 4];
-        let fr = 0.058;
+        let fr = 0.058 * stage_s;
         let mut lo = [-shape[0], -shape[1], -shape[2]];
         let mut hi = [shape[0], shape[1], shape[2]];
         for k in 0..4 {
             let h = HIPS[k];
-            let hip = [h[0] * sxz, -shape[1] * 0.6, h[2] * sxz];
-            hips[k] = v4(hip, 0.09);
+            let hip = [h[0] * sxz * stage_s, -shape[1] * 0.6, h[2] * sxz * stage_s];
+            hips[k] = v4(hip, 0.09 * stage_s);
             let fw = foot_world(game, k);
             let mut fl = q_rot(qi, sub(fw, c));
             // asleep, the feet tuck in under the body; in the air they come up with it instead of stretching to the ground
-            let tuck = [h[0] * 1.1, -shape[1] * 0.85, h[2] * 1.05];
+            let tuck = [h[0] * 1.1 * stage_s, -shape[1] * 0.85, h[2] * 1.05 * stage_s];
             fl = lerp3(fl, tuck, sleep);
             let air = sstep(0.0, 0.08, game.hop_y);
-            let dangle = [h[0] * 1.35, -shape[1] * 0.98, h[2] * 1.3];
+            let dangle = [h[0] * 1.35 * stage_s, -shape[1] * 0.98, h[2] * 1.3 * stage_s];
             fl = lerp3(fl, dangle, air);
             // stubby nubs never stretch: however fast he runs, a foot stays a short step from under its hip
-            let rest = [h[0] * 1.15, -shape[1] * 0.97, h[2] * 1.15];
+            let rest = [h[0] * 1.15 * stage_s, -shape[1] * 0.97, h[2] * 1.15 * stage_s];
             let mut d = sub(fl, rest);
             let reach = (d[0] * d[0] + d[2] * d[2]).sqrt();
-            let lim = 0.13;
+            let lim = 0.13 * stage_s;
             if reach > lim { d[0] *= lim / reach; d[2] *= lim / reach; }
             d[1] = d[1].clamp(-0.04, 0.1);
             fl = add(rest, d);
@@ -548,19 +630,20 @@ impl Renderer {
         // room for the smooth blends to bulge, the jiggle, and the top's lag
         let pad = 0.07 + nub[0].abs().max(nub[2].abs());
         let lo = [lo[0] - pad, lo[1] - pad, lo[2] - pad]; let mut hi = [hi[0] + pad, hi[1] + pad, hi[2] + pad];
-        // room on top for a hat
-        if game.accessory != 0 { hi[1] += 0.26; }
+        // room on top for a hat (wizard hat & floating halo need a little extra headroom!)
+        if game.accessory != 0 { hi[1] += 0.30; }
         let wd = q_rot(qi, game.wob_dir);
         let c1 = hue_rgb(self.hues[0], 0.5, 0.95);
         let c2 = hue_rgb(self.hues[1], 0.62, 0.78);
         let c3 = hue_rgb(self.hues[2], 0.55, 0.9);
+        let fever = if game.combo >= 5 || game.celebrate_t > 0.0 || game.trick_t > 0.0 { 1.0 } else { 0.0 };
         BU {
             q: q, c: v4(c, game.t), bmin: v4(lo, game.wob), bmax: v4(hi, game.wob_ph),
-            feet, hips, nub: v4(nub, 0.0), shape: [shape[0], shape[1], shape[2], 0.15],
-            col1: v4(c1, 0.12 + 0.45 * glow), col2: v4(c2, 0.0), col3: v4(c3, 0.0),
+            feet, hips, nub: v4(nub, 0.0), shape: [shape[0], shape[1], shape[2], 0.15 * stage_s],
+            col1: v4(c1, 0.12 + 0.45 * glow), col2: v4(c2, game.pattern as f32), col3: v4(c3, game.stage as f32),
             face: [game.blink, game.happy_eyes, sleep, game.mouth_open], face2: [game.smile, game.blush, game.look[0], game.look[1]],
             wob: v4(wd, game.surprise),
-            face3: [game.surprise, game.sad, game.eager, game.sour], face4: [game.chew, game.accessory as f32, 0.0, 0.0],
+            face3: [game.surprise, game.sad, game.eager, game.sour], face4: [game.chew, game.accessory as f32, fever, 0.0],
         }
     }
 }
