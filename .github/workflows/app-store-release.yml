@@ -1,0 +1,120 @@
+name: App Store Release
+
+on:
+  push:
+    branches: [main, rebuild/meadow-island]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Mode: audit, prepare, or submit"
+        required: true
+        default: "audit"
+        type: choice
+        options:
+          - audit
+          - prepare
+          - submit
+      version:
+        description: "Marketing version (e.g. 1.2.3)"
+        required: false
+        default: "1.2.3"
+      build_number:
+        description: "Specific build number (empty = latest valid build for version)"
+        required: false
+        default: ""
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      version: ${{ steps.plan.outputs.version }}
+      build_number: ${{ steps.plan.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        run: |
+          mode=""
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            mode="${{ inputs.mode }}"
+          else
+            msg=$(git log -1 --format=%s)
+            case "$msg" in
+              *'*asc-submit'*) mode="submit" ;;
+              *'*asc-prepare'*) mode="prepare" ;;
+              *'*asc-audit'*) mode="audit" ;;
+            esac
+          fi
+          version="${{ inputs.version }}"
+          if [ -z "$version" ]; then
+            version=$(grep -m1 'MARKETING_VERSION' Symbiotic.xcodeproj/project.pbxproj | sed 's/.*= *//; s/;.*//' | tr -d '[:space:]')
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build_number=${{ inputs.build_number }}" >> "$GITHUB_OUTPUT"
+          echo "Planned mode=${mode:-none} version=$version"
+
+  release:
+    needs: plan
+    if: needs.plan.outputs.mode != ''
+    runs-on: ubuntu-latest
+    env:
+      BUNDLE_ID: com.lightwave.symbiotic
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      REVIEW_FIRST_NAME: ${{ secrets.APP_REVIEW_FIRST_NAME }}
+      REVIEW_LAST_NAME: ${{ secrets.APP_REVIEW_LAST_NAME }}
+      REVIEW_EMAIL: ${{ secrets.APP_REVIEW_EMAIL }}
+      REVIEW_PHONE: ${{ secrets.APP_REVIEW_PHONE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write App Store Connect API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          chmod 700 "$RUNNER_TEMP/asc"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/key.p8"
+          chmod 600 "$RUNNER_TEMP/asc/key.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/key.p8" >> "$GITHUB_ENV"
+
+      - name: Run App Store Connect action (${{ needs.plan.outputs.mode }})
+        run: |
+          set -euo pipefail
+          MODE="${{ needs.plan.outputs.mode }}"
+          VERSION="${{ needs.plan.outputs.version }}"
+          BUILD_NUM="${{ needs.plan.outputs.build_number }}"
+
+          if [ "$MODE" = "audit" ]; then
+            python3 .github/scripts/asc_release.py audit --bundle-id "$BUNDLE_ID"
+          elif [ "$MODE" = "prepare" ]; then
+            SS_ARG=""
+            if [ -d "fastlane/screenshots" ]; then
+              SS_ARG="--screenshots-dir fastlane/screenshots"
+            fi
+            python3 .github/scripts/asc_release.py prepare \
+              --bundle-id "$BUNDLE_ID" \
+              --version "$VERSION" \
+              --build-number "$BUILD_NUM" \
+              --metadata .github/app-store-metadata.json \
+              --release-type AFTER_APPROVAL \
+              $SS_ARG
+          elif [ "$MODE" = "submit" ]; then
+            SS_ARG=""
+            if [ -d "fastlane/screenshots" ]; then
+              SS_ARG="--screenshots-dir fastlane/screenshots"
+            fi
+            python3 .github/scripts/asc_release.py prepare \
+              --bundle-id "$BUNDLE_ID" \
+              --version "$VERSION" \
+              --build-number "$BUILD_NUM" \
+              --metadata .github/app-store-metadata.json \
+              --release-type AFTER_APPROVAL \
+              $SS_ARG
+            python3 .github/scripts/asc_release.py submit --bundle-id "$BUNDLE_ID"
+          fi
+
+      - name: Clean up key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"
