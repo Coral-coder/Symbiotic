@@ -364,21 +364,26 @@ def cmd_audit(client: ASCClient, args) -> int:
 
 
 def ensure_price_free(client: ASCClient, app_id: str):
-    st, res = client.call("GET", f"/v1/apps/{app_id}/appPriceSchedule", allow_error=True)
-    if st == 200 and res.get("data"):
-        print("Price schedule already configured; keeping existing schedule.")
+    st, res = client.call(
+        "GET",
+        f"/v1/apps/{app_id}/appPriceSchedule?include=manualPrices",
+        allow_error=True,
+    )
+    manual = ((((res.get("data") or {}).get("relationships") or {}).get("manualPrices") or {}).get("data") or []) if st == 200 else []
+    if st == 200 and manual:
+        print(f"Price schedule already configured ({len(manual)} manual prices); keeping existing schedule.")
         return
     # Look up the USA $0.00 price point
-    _, pts = client.call(
-        "GET",
-        f"/v1/apps/{app_id}/appPricePoints?filter[territory]=USA&limit=200",
-    )
     free_id = None
-    for p in pts.get("data") or []:
-        cp = (p.get("attributes") or {}).get("customerPrice")
-        if cp in ("0", "0.0", "0.00"):
-            free_id = p["id"]
-            break
+    next_url = f"/v1/apps/{app_id}/appPricePoints?filter[territory]=USA&limit=200"
+    while next_url and not free_id:
+        _, pts = client.call("GET", next_url)
+        for p in pts.get("data") or []:
+            cp = str((p.get("attributes") or {}).get("customerPrice") or "")
+            if cp in ("0", "0.0", "0.00"):
+                free_id = p["id"]
+                break
+        next_url = (pts.get("links") or {}).get("next")
     if not free_id:
         sys.exit("Could not locate Free ($0.00) price point for USA")
     body = {
@@ -402,15 +407,13 @@ def ensure_price_free(client: ASCClient, app_id: str):
         ],
     }
     client.call("POST", "/v1/appPriceSchedules", body)
-    print("Set app price schedule to Free ($0.00) worldwide.")
+    print(f"Set app price schedule to Free ($0.00) worldwide (pricePoint={free_id}).")
 
 
 def ensure_availability_all(client: ASCClient, app_id: str):
-    st, res = client.call("GET", f"/v1/apps/{app_id}/appAvailabilityV2", allow_error=True)
-    if st == 200 and res.get("data"):
-        print("App availability already configured.")
-        return
-    # Fetch all territories
+    # Exclude mainland China (CHN): Apple requires separate China game licensing &
+    # web-only China compliance forms (SECURITYASF395E / AIGENERATEFD1DE) when CHN is enabled.
+    excluded = {"CHN"}
     territories = []
     next_url = "/v1/territories?limit=200"
     while next_url:
@@ -425,7 +428,7 @@ def ensure_availability_all(client: ASCClient, app_id: str):
         included.append({
             "type": "territoryAvailabilities",
             "id": ref_id,
-            "attributes": {"available": True},
+            "attributes": {"available": tid not in excluded},
             "relationships": {"territory": {"data": {"type": "territories", "id": tid}}},
         })
     body = {
@@ -440,7 +443,7 @@ def ensure_availability_all(client: ASCClient, app_id: str):
         "included": included,
     }
     client.call("POST", "/v2/appAvailabilities", body)
-    print(f"Configured worldwide availability ({len(territories)} territories).")
+    print(f"Configured worldwide availability ({len(territories) - len(excluded)} territories; excluded {sorted(excluded)}).")
 
 
 def upload_screenshots(client: ASCClient, loc_id: str, screenshots_dir: Path):
@@ -456,6 +459,7 @@ def upload_screenshots(client: ASCClient, loc_id: str, screenshots_dir: Path):
         "GET",
         f"/v1/appStoreVersionLocalizations/{loc_id}/appScreenshotSets?include=appScreenshots",
     )
+    inc_ss = {(i["type"], i["id"]): i for i in (existing_sets.get("included") or [])}
     set_by_type = {}
     for s in existing_sets.get("data") or []:
         dt = (s.get("attributes") or {}).get("screenshotDisplayType")
@@ -488,8 +492,15 @@ def upload_screenshots(client: ASCClient, loc_id: str, screenshots_dir: Path):
             )
             sset = created["data"]
         else:
-            # Remove existing screenshots in this set so order & assets are clean
             old_items = ((sset.get("relationships") or {}).get("appScreenshots") or {}).get("data") or []
+            all_complete = len(old_items) == len(files) and all(
+                (((inc_ss.get(("appScreenshots", it["id"]), {}).get("attributes") or {}).get("assetDeliveryState") or {}).get("state") == "COMPLETE")
+                for it in old_items
+            )
+            if all_complete:
+                print(f"Screenshots for {display_type} already COMPLETE ({len(old_items)} files); keeping.")
+                continue
+            # Remove existing screenshots in this set so order & assets are clean
             for item in old_items:
                 client.call("DELETE", f"/v1/appScreenshots/{item['id']}", allow_error=True)
 
