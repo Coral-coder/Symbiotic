@@ -1,0 +1,16 @@
+{
+  "name": "Symbiotic Pet",
+  "subtitle": "Cozy 3D Virtual Pet Island",
+  "primaryCategory": "GAMES",
+  "primarySubcategoryOne": "GAMES_SIMULATION",
+  "primarySubcategoryTwo": "GAMES_FAMILY",
+  "privacyPolicyUrl": "https://coral-coder.github.io/Symbiotic/privacy.html",
+  "supportUrl": "https://coral-coder.github.io/Symbiotic/support.html",
+  "marketingUrl": "https://coral-coder.github.io/Symbiotic/",
+  "copyright": "2026 Lightwave",
+  "releaseType": "AFTER_APPROVAL",
+  "promotionalText": "Adopt Bubble, a bouncy 3D jelly friend on a living meadow island. Play 4 mini-games, build cozy landmarks, teach tricks, and watch your companion grow!",
+  "keywords": "virtual pet,3d pet,cozy game,tamagotchi,meadow,island,cute,buddy,creature,fishing,minigames",
+  "description": "Meet Bubble—a soft, bouncy 3D jelly companion living on a procedurally grown meadow island right in your pocket.\n\nEvery blade of grass, tree, pond ripple, and shifting sunrise-to-starlight sky is rendered live in real time and follows your local time of day. Care for Bubble, play together, decorate your island, and watch how your care shapes who they grow up to be.\n\nCARE, PLAY & BOND\n• Feed, pet, toss a ball for rally streaks, and tuck Bubble into a cozy nest or cave.\n• Teach 5 expressive tricks—Spin, Sing, Sniff, Boing, and Zoomies—with adorable procedural voices and musical chimes.\n• Watch your companion grow from baby to adult, developing unique traits and patterns shaped by how you play together.\n\n4 COZY MINI-GAMES\n• Berry Rush: Dash across the meadow to catch falling berries and golden prizes while dodging sour ones.\n• Hide and Seek: Listen for Bubble's giggles behind bushes and boulders, rotate the camera, and tap to find them.\n• Butterfly Flutter: Chase dancing butterflies across the grass for high-speed combo streaks.\n• Pond Fishing: Cast into the meadow pond, watch the bobber, and reel in rare fish on the splash.\n\nEXPLORE, BUILD & COLLECT\n• Forage shells, mushrooms, clovers, and buried treasures to fill your 21-item Field Guide and train Speed, Bounce, and Charm.\n• Build 6 permanent 3D landmarks—Cozy Campfire, Path Lanterns, Pond Dock, Blossom Arch, Starry Canopy, and Wind Chimes—each unlocking lasting island perks.\n• Unlock and wear 8 charming hats as you level up and complete daily goals.\n\nFAMILY & NEARBY FRIENDS\n• Raise a whole island family with partners, hatching eggs, and baby creatures that inherit blended colors and patterns.\n• Optionally turn on Find Nearby Friends over local Bluetooth to let a friend's creature visit your island—no accounts, no servers, no ads.\n\nBUILT FOR IPHONE, IPAD & IPHONE DUO\n• Dynamically adapts edge-to-edge across iPhone, iPad, and iPhone Duo displays.\n• 100% private and offline-friendly with zero ads and zero tracking.",
+  "reviewNotes": "Symbiotic Pet is a fully offline-capable 3D virtual pet game with no login, no accounts, no ads, and no in-app purchases. All care actions, 4 mini-games (Berry Rush, Hide and Seek, Butterfly Flutter, Pond Fishing), 5 tricks, Island Decor landmarks, Wardrobe hats, and Field Guide are immediately accessible after adopting a creature on the welcome screen. CoreBluetooth (Find nearby friends in the Family sheet) is strictly optional and used only for local peer-to-peer visits between two nearby devices running Symbiotic Pet."
+}

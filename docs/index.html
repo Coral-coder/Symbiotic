@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Symbiotic Pet — Cozy 3D Virtual Pet Island</title>
+  <style>
+    :root {
+      --bg: #0f1722;
+      --card: rgba(255, 255, 255, 0.08);
+      --text: #f5f9ff;
+      --muted: #b6c4d9;
+      --accent: #7ce8a4;
+      --accent2: #7ec8ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at 20% 0%, #1c3448, var(--bg) 60%);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 56px 24px 72px;
+    }
+    header {
+      text-align: center;
+      margin-bottom: 40px;
+    }
+    h1 {
+      font-size: 2.6rem;
+      margin: 0 0 10px;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .subtitle {
+      font-size: 1.15rem;
+      color: var(--muted);
+      margin: 0;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 22px;
+      padding: 26px 28px;
+      margin-bottom: 20px;
+    }
+    h2 { margin-top: 0; font-size: 1.3rem; color: var(--accent); }
+    ul { padding-left: 20px; color: var(--muted); }
+    li { margin-bottom: 8px; }
+    .links {
+      display: flex;
+      gap: 14px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-top: 28px;
+    }
+    a.btn {
+      display: inline-block;
+      padding: 12px 22px;
+      border-radius: 999px;
+      text-decoration: none;
+      font-weight: 700;
+      color: #0b1620;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+    }
+    a.btn.secondary {
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin-top: 40px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Symbiotic Pet</h1>
+      <p class="subtitle">A cozy 3D virtual pet island for iPhone, iPad, and iPhone Duo.</p>
+      <div class="links">
+        <a class="btn" href="support.html">Support &amp; FAQ</a>
+        <a class="btn secondary" href="privacy.html">Privacy Policy</a>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2>A Living 3D Meadow in Your Pocket</h2>
+      <ul>
+        <li><strong>Care &amp; Bond:</strong> Feed, pet, toss the ball for rally streaks, tuck Bubble into a cozy nest or cave, and teach 5 adorable tricks with procedural voices.</li>
+        <li><strong>4 Mini-Games:</strong> Play Berry Rush, Hide and Seek, Butterfly Flutter, and Pond Fishing to earn stars, XP, and train Speed, Bounce, and Charm.</li>
+        <li><strong>Build &amp; Collect:</strong> Forage 21 Field Guide finds, unlock 8 hats, and construct 6 permanent 3D landmarks across your island.</li>
+        <li><strong>Family &amp; Nearby Friends:</strong> Raise a family of blended-color creatures and optionally invite friends' creatures over local Bluetooth.</li>
+        <li><strong>Private by Design:</strong> Zero accounts, zero ads, zero analytics, and zero data collection.</li>
+      </ul>
+    </section>
+
+    <footer>
+      <p>&copy; 2026 Symbiotic Pet &middot; <a href="privacy.html" style="color: var(--accent2);">Privacy Policy</a> &middot; <a href="support.html" style="color: var(--accent2);">Support</a></p>
+    </footer>
+  </main>
+</body>
+</html>
