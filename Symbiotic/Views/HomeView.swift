@@ -112,6 +112,12 @@ struct HomeView: View {
                             sheet = nil
                         }
                     }
+                case .island:
+                    if let creature = activeCreature {
+                        IslandBuilderSheet(model: model, creature: creature)
+                    }
+                case .guide:
+                    FieldGuideSheet(model: model, name: activeCreature?.name ?? "Bubble")
                 }
             }
             .presentationDetents([.medium, .large])
@@ -269,76 +275,137 @@ private struct CareHUD: View {
     let open: (HomeSheet) -> Void
     let menu: () -> Void
 
+    @State private var showTricks = false
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 8) {
-                    nameBadge
-                    if model.showFPS {
-                        Text(String(format: "%.0f fps", model.fps))
-                            .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(.ultraThinMaterial, in: Capsule())
+        GeometryReader { geo in
+            let narrow = geo.size.width < 390
+            VStack(spacing: 0) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        nameBadge
+                        if model.showFPS {
+                            Text(String(format: "%.0f fps", model.fps))
+                                .font(.system(.caption2, design: .monospaced, weight: .semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.ultraThinMaterial, in: Capsule())
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            NeedMeter(label: "Food", symbol: "leaf.fill", value: creature.hunger,
+                                      tint: Color(hue: 0.33, saturation: 0.45, brightness: 0.85))
+                            NeedMeter(label: "Energy", symbol: "bolt.fill", value: creature.energy,
+                                      tint: Color(hue: 0.13, saturation: 0.5, brightness: 0.98))
+                            NeedMeter(label: "Joy", symbol: "heart.fill", value: creature.happiness,
+                                      tint: Color(hue: 0.94, saturation: 0.4, brightness: 0.98))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        NeedMeter(label: "Food", symbol: "leaf.fill", value: creature.hunger,
-                                  tint: Color(hue: 0.33, saturation: 0.45, brightness: 0.85))
-                        NeedMeter(label: "Energy", symbol: "bolt.fill", value: creature.energy,
-                                  tint: Color(hue: 0.13, saturation: 0.5, brightness: 0.98))
-                        NeedMeter(label: "Joy", symbol: "heart.fill", value: creature.happiness,
-                                  tint: Color(hue: 0.94, saturation: 0.4, brightness: 0.98))
+                    Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: 10) {
+                        HStack(spacing: 8) {
+                            RoundIconButton(
+                                symbol: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                                label: model.isMuted ? "Unmute" : "Mute"
+                            ) {
+                                model.toggleMute()
+                            }
+                            RoundIconButton(symbol: "line.3.horizontal", label: "Menu", action: menu)
+                        }
+                        HStack(spacing: 8) {
+                            if model.progress.streak > 0 {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "flame.fill")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(Color.orange)
+                                    Text("\(model.progress.streak)")
+                                        .font(.system(.footnote, design: .rounded, weight: .bold))
+                                        .monospacedDigit()
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .accessibilityElement(children: .combine)
+                                .accessibilityLabel("\(model.progress.streak) day streak")
+                            }
+                            Button {
+                                open(.goals)
+                            } label: {
+                                LevelBadge(progress: model.progress)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        HStack(spacing: 8) {
+                            RoundIconButton(symbol: "checklist", label: "Goals", count: model.progress.goalsReady) {
+                                open(.goals)
+                            }
+                            RoundIconButton(symbol: "tshirt.fill", label: "Wardrobe") {
+                                open(.wardrobe)
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            RoundIconButton(symbol: "house.fill", label: "Island Decor") {
+                                open(.island)
+                            }
+                            RoundIconButton(symbol: "book.closed.fill", label: "Field Guide") {
+                                open(.guide)
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            RoundIconButton(symbol: "leaf.fill", label: "Growth") {
+                                open(.growth)
+                            }
+                            RoundIconButton(symbol: "heart.circle.fill", label: "Family", count: model.familyBadge) {
+                                open(.family)
+                            }
+                        }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+
                 Spacer(minLength: 0)
-                VStack(alignment: .trailing, spacing: 10) {
-                    RoundIconButton(symbol: "line.3.horizontal", label: "Menu", action: menu)
+
+                if showTricks && !model.isSleeping {
+                    tricksTray
+                        .padding(.bottom, 10)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                actionBar(narrow: narrow)
+                    .padding(.bottom, 10)
+            }
+            .animation(.spring(duration: 0.3, bounce: 0.3), value: showTricks)
+        }
+    }
+
+    private var tricksTray: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Trick.allCases) { trick in
                     Button {
-                        open(.goals)
+                        model.performTrick(trick)
+                        showTricks = false
                     } label: {
-                        LevelBadge(progress: model.progress)
+                        HStack(spacing: 5) {
+                            Image(systemName: trick.symbol)
+                                .font(.system(size: 13, weight: .bold))
+                            Text(trick.title)
+                                .font(.system(.caption, design: .rounded, weight: .bold))
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    if model.progress.streak > 0 {
-                        HStack(spacing: 3) {
-                            Image(systemName: "flame.fill")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Color.orange)
-                            Text("\(model.progress.streak)")
-                                .font(.system(.footnote, design: .rounded, weight: .bold))
-                                .monospacedDigit()
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("\(model.progress.streak) day streak")
-                    }
-                    RoundIconButton(symbol: "checklist", label: "Goals", count: model.progress.goalsReady) {
-                        open(.goals)
-                    }
-                    RoundIconButton(symbol: "tshirt.fill", label: "Wardrobe") {
-                        open(.wardrobe)
-                    }
-                    RoundIconButton(symbol: "leaf.fill", label: "Growth") {
-                        open(.growth)
-                    }
-                    RoundIconButton(symbol: "heart.circle.fill", label: "Family", count: model.familyBadge) {
-                        open(.family)
-                    }
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 8)
-
-            Spacer(minLength: 0)
-
-            actionBar
-                .padding(.bottom, 10)
         }
+        .frame(maxWidth: 460)
     }
 
     private var nameBadge: some View {
@@ -366,38 +433,46 @@ private struct CareHUD: View {
         }
     }
 
-    private var actionBar: some View {
-        HStack(spacing: 14) {
+    private func actionBar(narrow: Bool) -> some View {
+        let size: CGFloat = narrow ? 46 : 50
+        return HStack(spacing: narrow ? 8 : 14) {
             ActionButton(title: "Feed", symbol: "leaf.fill",
                          tint: Color(hue: 0.33, saturation: 0.4, brightness: 0.9),
-                         enabled: !model.isSleeping) {
+                         enabled: !model.isSleeping, size: size) {
                 model.feed()
             }
             ActionButton(title: "Ball", symbol: "circle.circle.fill",
                          tint: Color(hue: 0.58, saturation: 0.4, brightness: 0.98),
-                         enabled: !model.isSleeping) {
+                         enabled: !model.isSleeping, size: size) {
                 model.play()
+            }
+            ActionButton(title: "Tricks", symbol: "sparkles",
+                         tint: Color(hue: 0.11, saturation: 0.55, brightness: 0.98),
+                         enabled: !model.isSleeping, size: size) {
+                showTricks.toggle()
             }
             ActionButton(title: "Games", symbol: "gamecontroller.fill",
                          tint: Color(hue: 0.96, saturation: 0.45, brightness: 0.98),
-                         enabled: true) {
+                         enabled: true, size: size) {
+                showTricks = false
                 open(.games)
             }
             if model.isSleeping {
                 ActionButton(title: "Wake", symbol: "sun.max.fill",
                              tint: Color(hue: 0.12, saturation: 0.5, brightness: 1.0),
-                             enabled: true) {
+                             enabled: true, size: size) {
                     model.wake()
                 }
             } else {
                 ActionButton(title: "Rest", symbol: "moon.zzz.fill",
                              tint: Color(hue: 0.7, saturation: 0.35, brightness: 0.95),
-                             enabled: true) {
+                             enabled: true, size: size) {
+                    showTricks = false
                     model.rest()
                 }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, narrow ? 12 : 16)
         .padding(.vertical, 10)
         .background(.ultraThinMaterial, in: Capsule())
     }
@@ -443,15 +518,16 @@ private struct ActionButton: View {
     let symbol: String
     let tint: Color
     let enabled: Bool
+    var size: CGFloat = 50
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: symbol)
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: size >= 50 ? 20 : 18, weight: .semibold))
                     .foregroundStyle(Color.white)
-                    .frame(width: 50, height: 50)
+                    .frame(width: size, height: size)
                     .background(Circle().fill(tint))
                     .shadow(color: tint.opacity(0.45), radius: 6, y: 2)
                 Text(title)

@@ -21,6 +21,9 @@ pollster = "0.4"
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 
+[dev-dependencies]
+naga = { version = "30", features = ["wgsl-in", "msl-out"] }
+
 [profile.release]
 opt-level = 3
 lto = "thin"

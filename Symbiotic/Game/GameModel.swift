@@ -45,6 +45,14 @@ final class GameModel {
     var seekRounds = 3
     /// Hide and Seek: 0 while he hides, 1 while you look, 2 just after you found him.
     var seekPhase = 0
+    /// Pond Fishing: round, total rounds, phase (0 waiting, 1 BITE!, 2 caught, 3 missed).
+    var fishRound = 0
+    var fishRounds = 5
+    var fishPhase = 0
+    /// Ball Fetch rally counter.
+    var rally = 0
+    /// Sound mute toggle mirrored with CuteAudio.
+    var isMuted: Bool = CuteAudio.shared.isMuted
     var popups: [ScorePopup] = []
     var results: GameResult?
     var banner: Banner?
@@ -152,10 +160,14 @@ final class GameModel {
             pushNeeds(engine)
             pushHat(engine)
             pushGrowth(engine)
+            pushStats(engine)
+            pushDecor(engine)
             if changed { slots = [nil, nil, nil, nil] }
             pushPals(engine)
         }
         if changed { startNearbyIfOn() }
+        CuteAudio.shared.startIfNeeded()
+        syncAudioEnvironment()
     }
 
     /// Live color preview while picking a palette on the adoption screen.
@@ -176,6 +188,29 @@ final class GameModel {
         if let engine = view?.engine { pushHome(engine) }
     }
 
+    func toggleMute() {
+        isMuted.toggle()
+        CuteAudio.shared.isMuted = isMuted
+        if !isMuted { CuteAudio.shared.uiTap() }
+    }
+
+    func setMuted(_ muted: Bool) {
+        isMuted = muted
+        CuteAudio.shared.isMuted = muted
+        if !muted { CuteAudio.shared.uiTap() }
+    }
+
+    private func syncAudioEnvironment() {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: Date.now)
+        let hour = Float(parts.hour ?? 12) + Float(parts.minute ?? 0) / 60
+        CuteAudio.shared.setEnvironment(
+            hour: hour,
+            sleeping: isSleeping,
+            hasCampfire: progress.has(.campfire),
+            hasChimes: progress.has(.chimes)
+        )
+    }
+
     private func engineReady(_ engine: OpaquePointer) {
         isSleeping = sym_engine_is_sleeping(engine) != 0
         pushHome(engine)
@@ -184,20 +219,53 @@ final class GameModel {
         pushClock(engine)
         pushHat(engine)
         pushGrowth(engine)
+        pushStats(engine)
+        pushDecor(engine)
         slots = [nil, nil, nil, nil]
         pushPals(engine)
         pushClearView(engine)
         let now = CACurrentMediaTime()
         lastSecondTick = now
         lastClockPush = now
+        CuteAudio.shared.startIfNeeded()
+        syncAudioEnvironment()
     }
 
     // MARK: - Actions
 
-    func feed() { send(Int32(SYM_ACTION_FEED)) }
-    func play() { send(Int32(SYM_ACTION_PLAY)) }
-    func rest() { send(Int32(SYM_ACTION_REST)) }
-    func wake() { send(Int32(SYM_ACTION_WAKE)) }
+    func feed() {
+        CuteAudio.shared.uiTap()
+        send(Int32(SYM_ACTION_FEED))
+    }
+
+    func play() {
+        rally = 0
+        CuteAudio.shared.ballThrow()
+        send(Int32(SYM_ACTION_PLAY))
+    }
+
+    func rest() {
+        CuteAudio.shared.uiTap()
+        send(Int32(SYM_ACTION_REST))
+    }
+
+    func wake() {
+        CuteAudio.shared.wake()
+        send(Int32(SYM_ACTION_WAKE))
+    }
+
+    func performTrick(_ trick: Trick) {
+        guard !isSleeping, activeGame == nil else { return }
+        switch trick {
+        case .spin: CuteAudio.shared.happyChirp()
+        case .sing: CuteAudio.shared.singSong()
+        case .sniff: CuteAudio.shared.dig()
+        case .boing: CuteAudio.shared.hop()
+        case .zoom: CuteAudio.shared.giggle(proximity: 1.0)
+        }
+        send(trick.engineAction)
+        lightHaptic?.impactOccurred(intensity: 0.7)
+    }
 
     /// Starts a mini-game. Feeding, the ball and resting wait until it ends.
     func start(_ game: MiniGame) {
@@ -209,21 +277,48 @@ final class GameModel {
         seekRound = 0
         seekPhase = 0
         seekLookSeconds = 0
-        clock = game == .rush ? 45 : 4
+        fishRound = 1
+        fishRounds = 5
+        fishPhase = 0
+        switch game {
+        case .rush: clock = 45
+        case .seek: clock = 4
+        case .flutter: clock = 38
+        case .fish: clock = 0
+        }
         activeGame = game
-        send(Int32(game == .rush ? SYM_ACTION_RUSH : SYM_ACTION_SEEK))
+        let action: Int32
+        switch game {
+        case .rush: action = Int32(SYM_ACTION_RUSH)
+        case .seek: action = Int32(SYM_ACTION_SEEK)
+        case .flutter: action = Int32(SYM_ACTION_FLUTTER)
+        case .fish: action = Int32(SYM_ACTION_FISH)
+        }
+        send(action)
+        CuteAudio.shared.happyChirp()
         lightHaptic?.impactOccurred()
     }
 
     /// Ends the game early. Nothing is scored.
     func stopGame() {
+        CuteAudio.shared.uiTap()
         send(Int32(SYM_ACTION_STOP_GAME))
         activeGame = nil
         popups.removeAll()
     }
 
     func closeResults() {
+        CuteAudio.shared.uiTap()
         results = nil
+    }
+
+    func bestScore(for game: MiniGame) -> Int {
+        switch game {
+        case .rush: return progress.bestRush
+        case .seek: return progress.bestSeek
+        case .flutter: return progress.bestFlutter
+        case .fish: return progress.bestFish
+        }
     }
 
     private func send(_ action: Int32) {
@@ -298,16 +393,21 @@ final class GameModel {
 
         if GameModel.has(events, UInt32(SYM_EVENT_POKED)) {
             lightHaptic?.impactOccurred(intensity: 0.6)
+            CuteAudio.shared.poke()
         }
         if GameModel.has(events, UInt32(SYM_EVENT_SPLASH)) {
             lightHaptic?.impactOccurred()
+            CuteAudio.shared.splash()
         }
         if GameModel.has(events, UInt32(SYM_EVENT_PETTED)), now - lastPetHaptic > 0.12 {
             lastPetHaptic = now
             softHaptic?.impactOccurred(intensity: 0.7)
+            CuteAudio.shared.petPurr()
         }
         if GameModel.has(events, UInt32(SYM_EVENT_SLEPT)), !isSleeping {
             isSleeping = true
+            CuteAudio.shared.yawn()
+            syncAudioEnvironment()
             grow { $0.slept += 1 }
         }
         if GameModel.has(events, UInt32(SYM_EVENT_FOUND)) {
@@ -315,6 +415,8 @@ final class GameModel {
         }
         if GameModel.has(events, UInt32(SYM_EVENT_WOKE)), isSleeping {
             isSleeping = false
+            CuteAudio.shared.wake()
+            syncAudioEnvironment()
         }
 
         let palEvents = UInt32(SYM_EVENT_PAL_PETTED) | UInt32(SYM_EVENT_CUDDLED) | UInt32(SYM_EVENT_HATCHED)
@@ -323,10 +425,40 @@ final class GameModel {
             palEvent(events, slot: Int(sym_engine_take_pal_slot(engine)), engine: engine)
         }
 
+        // Read play state if any event carries last_item, rally, or hint_proximity
+        let extraEvents = UInt32(SYM_EVENT_GIGGLE) | UInt32(SYM_EVENT_FORAGE) | UInt32(SYM_EVENT_DIG)
+            | UInt32(SYM_EVENT_BUTTERFLY) | UInt32(SYM_EVENT_TRICK) | UInt32(SYM_EVENT_RALLY)
+            | UInt32(SYM_EVENT_FISH_CAST) | UInt32(SYM_EVENT_FISH_NIBBLE) | UInt32(SYM_EVENT_FISH_BITE)
+            | UInt32(SYM_EVENT_FISH_CAUGHT) | UInt32(SYM_EVENT_FISH_MISS)
+        var ps = SymPlayState()
+        if (events & extraEvents) != 0 {
+            sym_engine_play_state(engine, &ps)
+        }
+        if GameModel.has(events, UInt32(SYM_EVENT_GIGGLE)) {
+            CuteAudio.shared.giggle(proximity: ps.hint_proximity)
+        }
+        if GameModel.has(events, UInt32(SYM_EVENT_FISH_CAST)) {
+            CuteAudio.shared.splash()
+        }
+        if GameModel.has(events, UInt32(SYM_EVENT_FISH_NIBBLE)) {
+            CuteAudio.shared.fishNibble()
+            softHaptic?.impactOccurred(intensity: 0.45)
+        }
+        if GameModel.has(events, UInt32(SYM_EVENT_FISH_BITE)) {
+            CuteAudio.shared.fishBite()
+            rigidHaptic?.impactOccurred(intensity: 0.95)
+        }
+        if GameModel.has(events, UInt32(SYM_EVENT_FISH_MISS)) {
+            CuteAudio.shared.fishMiss()
+            noticeHaptic.notificationOccurred(.warning)
+        }
+
         guard let creature else { return }
         var needsChanged = false
+        let charmBonus = Double(progress.charmMultiplier)
 
         if GameModel.has(events, UInt32(SYM_EVENT_ATE)) {
+            CuteAudio.shared.nom()
             creature.hunger = clamp(creature.hunger + 0.25)
             creature.happiness = clamp(creature.happiness + 0.05)
             creature.points += 10
@@ -344,16 +476,89 @@ final class GameModel {
             grow { $0.petted += 1 }
         }
         if GameModel.has(events, UInt32(SYM_EVENT_PLAYED)) {
+            if GameModel.has(events, UInt32(SYM_EVENT_RALLY)) {
+                rally = Int(ps.rally)
+                if rally > progress.bestRally { progress.bestRally = rally }
+                CuteAudio.shared.ballKick(rally: rally)
+                if rally >= 2 {
+                    let pt = CGPoint(x: CGFloat(ps.bubble_x), y: CGFloat(ps.bubble_y))
+                    addPopup("Rally \(rally)!", kind: rally >= 5 ? .gold : .good, at: pt, visible: ps.bubble_visible != 0)
+                }
+            } else {
+                CuteAudio.shared.ballKick(rally: 1)
+            }
+            let bonus = max(0, rally - 1) * 3
             creature.happiness = clamp(creature.happiness + 0.12)
             creature.energy = clamp(creature.energy - 0.06)
-            creature.points += 15
+            creature.points += 15 + bonus
             needsChanged = true
+            train(.speed, by: 1, engine: engine)
             goal(.ball)
-            gainXP(6)
+            gainXP(6 + min(bonus, 12))
             grow { $0.played += 1 }
         }
+        if GameModel.has(events, UInt32(SYM_EVENT_TRICK)) {
+            progress.tricksDone += 1
+            let stars = Int((Double(8) * charmBonus).rounded())
+            creature.happiness = clamp(creature.happiness + 0.06)
+            creature.energy = clamp(creature.energy - 0.03)
+            creature.points += stars
+            needsChanged = true
+            switch ps.last_item {
+            case 4: train(.bounce, by: 2, engine: engine)
+            case 5: train(.speed, by: 2, engine: engine)
+            default: train(.charm, by: 2, engine: engine)
+            }
+            goal(.trick)
+            gainXP(10)
+            saveProgress()
+        }
+        if GameModel.has(events, UInt32(SYM_EVENT_FORAGE)) || GameModel.has(events, UInt32(SYM_EVENT_DIG)) {
+            let dig = GameModel.has(events, UInt32(SYM_EVENT_DIG))
+            progress.foragesDone += 1
+            let item = DiscoveryItem.byID(Int(ps.last_item))
+            let isNew = item.map { recordDiscovery($0) } ?? false
+            let baseStars = item?.stars ?? (dig ? 24 : 12)
+            let stars = Int((Double(baseStars) * charmBonus).rounded())
+            creature.points += stars
+            creature.happiness = clamp(creature.happiness + 0.06)
+            needsChanged = true
+            if dig {
+                CuteAudio.shared.dig()
+                train(.bounce, by: 1, engine: engine)
+            }
+            CuteAudio.shared.discoveryFanfare(rare: (item?.rare ?? false) || isNew)
+            lightHaptic?.impactOccurred(intensity: 0.85)
+            let pt = CGPoint(x: CGFloat(ps.bubble_x), y: CGFloat(ps.bubble_y))
+            addPopup("+\(stars)", kind: (item?.rare ?? false) ? .gold : .good, at: pt, visible: ps.bubble_visible != 0)
+            if let item {
+                show(Banner(
+                    title: isNew ? "New Find: \(item.name)!" : "Found \(item.name)",
+                    subtitle: "+\(stars) stars · Field Guide \(progress.discoveries.count)/\(DiscoveryItem.all.count)",
+                    symbol: item.symbol
+                ))
+            }
+            goal(.forage)
+            gainXP(isNew ? 18 : 8)
+            saveProgress()
+        }
+        if GameModel.has(events, UInt32(SYM_EVENT_BUTTERFLY)), activeGame == nil {
+            let item = DiscoveryItem.byID(Int(ps.last_item))
+            let isNew = item.map { recordDiscovery($0) } ?? false
+            let stars = item?.stars ?? 12
+            creature.points += stars
+            creature.happiness = clamp(creature.happiness + 0.05)
+            needsChanged = true
+            CuteAudio.shared.discoveryFanfare(rare: isNew)
+            lightHaptic?.impactOccurred(intensity: 0.7)
+            if isNew, let item {
+                show(Banner(title: "New Critter: \(item.name)!", subtitle: "+\(stars) stars · Logged in Field Guide", symbol: item.symbol))
+            }
+            train(.speed, by: 1, engine: engine)
+            gainXP(isNew ? 15 : 5)
+            saveProgress()
+        }
         if GameModel.has(events, UInt32(SYM_EVENT_CAUGHT)) {
-            // every berry he catches is a little snack
             creature.hunger = clamp(creature.hunger + 0.02)
             creature.happiness = clamp(creature.happiness + 0.01)
             needsChanged = true
@@ -380,6 +585,7 @@ final class GameModel {
         let sleeping = sym_engine_is_sleeping(engine) != 0
         if sleeping != isSleeping {
             isSleeping = sleeping
+            syncAudioEnvironment()
         }
         if showFPS {
             fps = sym_engine_fps(engine)
@@ -406,10 +612,12 @@ final class GameModel {
             dirty = true
             return
         }
+        let joyScale = progress.has(.chimes) ? 0.72 : 1.0
+        let sleepDivisor = progress.has(.canopy) ? 900.0 : 1800.0
         creature.hunger = clamp(creature.hunger - elapsed / Creature.hungerLifespan)
-        creature.happiness = clamp(creature.happiness - elapsed / Creature.happinessLifespan)
+        creature.happiness = clamp(creature.happiness - (elapsed * joyScale) / Creature.happinessLifespan)
         if isSleeping {
-            creature.energy = clamp(creature.energy + elapsed / 1800)
+            creature.energy = clamp(creature.energy + elapsed / sleepDivisor)
         } else {
             creature.energy = clamp(creature.energy - elapsed / Creature.energyLifespan)
         }
@@ -441,6 +649,11 @@ final class GameModel {
         if GameModel.has(events, UInt32(SYM_EVENT_CAUGHT)) {
             let gold = GameModel.has(events, UInt32(SYM_EVENT_GOLD))
             addPopup("+\(state.last_gain)", kind: gold ? .gold : .good, at: point, visible: visible)
+            CuteAudio.shared.catchTarget(combo: Int(state.combo), isGold: gold)
+            if game == .flutter, let item = DiscoveryItem.byID(Int(state.last_item)), recordDiscovery(item) {
+                show(Banner(title: "New Critter: \(item.name)!", subtitle: "Logged in Field Guide", symbol: item.symbol))
+                saveProgress()
+            }
             if gold {
                 rigidHaptic?.impactOccurred(intensity: 0.9)
                 goal(.gold)
@@ -450,17 +663,33 @@ final class GameModel {
         }
         if GameModel.has(events, UInt32(SYM_EVENT_SOUR)) {
             addPopup("\(state.last_gain)", kind: .bad, at: point, visible: visible)
+            CuteAudio.shared.sour()
             noticeHaptic.notificationOccurred(.warning)
         }
         if GameModel.has(events, UInt32(SYM_EVENT_MISSED)), combo >= 3 {
+            CuteAudio.shared.berryMiss()
             softHaptic?.impactOccurred(intensity: 0.5)
         }
         if GameModel.has(events, UInt32(SYM_EVENT_FOUND)) {
             addPopup("+\(state.last_gain)", kind: .gold, at: point, visible: visible)
+            CuteAudio.shared.celebrate()
             noticeHaptic.notificationOccurred(.success)
             goal(.seekFind)
             if seekLookSeconds > 0, seekLookSeconds < 10 {
                 goal(.seekFast)
+            }
+        }
+        if GameModel.has(events, UInt32(SYM_EVENT_FISH_CAUGHT)) {
+            let rare = GameModel.has(events, UInt32(SYM_EVENT_GOLD))
+            let item = DiscoveryItem.byID(Int(state.last_item))
+            let label = item.map { "\($0.name) +\(state.last_gain)" } ?? "+\(state.last_gain)"
+            addPopup(label, kind: rare ? .gold : .good, at: point, visible: visible)
+            CuteAudio.shared.fishCatch(rare: rare || (item?.rare ?? false))
+            noticeHaptic.notificationOccurred(.success)
+            goal(.fishCatch)
+            if let item, recordDiscovery(item) {
+                show(Banner(title: "New Catch: \(item.name)!", subtitle: "Logged in Field Guide", symbol: item.symbol))
+                saveProgress()
             }
         }
 
@@ -476,14 +705,19 @@ final class GameModel {
 
         if score != Int(state.score) { score = Int(state.score) }
         if combo != Int(state.combo) { combo = Int(state.combo) }
-        if game == .seek {
+        switch game {
+        case .seek:
             if seekRound != Int(state.round) { seekRound = Int(state.round) }
             if seekRounds != Int(state.rounds) { seekRounds = Int(state.rounds) }
             if seekPhase != Int(state.phase) { seekPhase = Int(state.phase) }
             if state.phase == 1 { seekLookSeconds = state.time_left }
             let shown = state.phase == 0 ? Int(state.time_left.rounded(.up)) : Int(state.time_left)
             if clock != shown { clock = shown }
-        } else {
+        case .fish:
+            if fishRound != Int(state.round) { fishRound = Int(state.round) }
+            if fishRounds != Int(state.rounds) { fishRounds = Int(state.rounds) }
+            if fishPhase != Int(state.phase) { fishPhase = Int(state.phase) }
+        case .rush, .flutter:
             let shown = max(0, Int(state.time_left.rounded(.up)))
             if clock != shown { clock = shown }
         }
@@ -515,9 +749,9 @@ final class GameModel {
         let total = max(0, Int(state.score))
         score = total
 
-        let previousBest = game == .rush ? progress.bestRush : progress.bestSeek
+        let previousBest = bestScore(for: game)
         let newBest = total > previousBest
-        let stars: Int
+        var stars: Int
         let xp: Int
         switch game {
         case .rush:
@@ -527,10 +761,25 @@ final class GameModel {
             goal(.rushPlay)
             goal(.rushScore, amount: total)
             goal(.combo, amount: Int(state.best_combo))
+            if let engine = view?.engine { train(.speed, by: 2, engine: engine) }
         case .seek:
             if newBest { progress.bestSeek = total }
             stars = 5 + total / 4
             xp = 20 + total / 3
+            if let engine = view?.engine { train(.charm, by: 2, engine: engine) }
+        case .flutter:
+            if newBest { progress.bestFlutter = total }
+            stars = 8 + total
+            xp = 22 + total
+            goal(.flutterPlay)
+            goal(.combo, amount: Int(state.best_combo))
+            if let engine = view?.engine { train(.bounce, by: 3, engine: engine) }
+        case .fish:
+            if newBest { progress.bestFish = total }
+            stars = 10 + total / 3
+            if progress.has(.dock) { stars = Int((Double(stars) * 1.25).rounded()) }
+            xp = 24 + total / 3
+            if let engine = view?.engine { train(.charm, by: 2, engine: engine) }
         }
         progress.gamesPlayed += 1
         grow { $0.games += 1 }
@@ -546,6 +795,7 @@ final class GameModel {
         results = GameResult(game: game, score: total, best: max(total, previousBest), newBest: newBest && previousBest > 0,
                              stars: stars, xp: xp, caught: Int(state.caught), bestCombo: Int(state.best_combo),
                              rounds: Int(state.rounds))
+        CuteAudio.shared.celebrate()
         noticeHaptic.notificationOccurred(.success)
         gainXP(xp)
         saveProgress()
@@ -604,6 +854,7 @@ final class GameModel {
             let subtitle = unlocked.isEmpty ? "\(creature?.name ?? "Bubble") is growing up" : "New in the wardrobe: " + unlocked.map(\.title).joined(separator: ", ")
             show(Banner(title: "Level \(after)!", subtitle: subtitle, symbol: "sparkles"))
             send(Int32(SYM_ACTION_CELEBRATE))
+            CuteAudio.shared.celebrate()
             noticeHaptic.notificationOccurred(.success)
         }
         saveProgress()
@@ -616,6 +867,7 @@ final class GameModel {
         progress.goals[index].claimed = true
         creature.points += progress.goals[index].stars
         dirty = true
+        CuteAudio.shared.coinClink()
         lightHaptic?.impactOccurred()
         gainXP(progress.goals[index].xp)
         saveProgress()
@@ -628,6 +880,7 @@ final class GameModel {
         dirty = true
         progress.ownedHats.append(hat.rawValue)
         wear(hat)
+        CuteAudio.shared.coinClink()
         noticeHaptic.notificationOccurred(.success)
     }
 
@@ -636,10 +889,44 @@ final class GameModel {
         if let hat, !progress.ownedHats.contains(hat.rawValue) { return }
         progress.wornHat = hat?.rawValue ?? 0
         saveProgress()
+        CuteAudio.shared.happyChirp()
         if let engine = view?.engine {
             pushHat(engine)
             sym_engine_action(engine, Int32(SYM_ACTION_CELEBRATE))
         }
+    }
+
+    func build(_ landmark: IslandLandmark) {
+        guard let creature, !progress.has(landmark), creature.points >= landmark.price else { return }
+        creature.points -= landmark.price
+        dirty = true
+        progress.builtLandmarks |= landmark.bit
+        saveProgress()
+        if let engine = view?.engine {
+            pushDecor(engine)
+            sym_engine_action(engine, Int32(SYM_ACTION_CELEBRATE))
+        }
+        syncAudioEnvironment()
+        CuteAudio.shared.celebrate()
+        noticeHaptic.notificationOccurred(.success)
+        show(Banner(title: "Built \(landmark.title)!", subtitle: landmark.perk, symbol: landmark.symbol))
+        gainXP(35)
+    }
+
+    @discardableResult
+    private func recordDiscovery(_ item: DiscoveryItem) -> Bool {
+        guard !progress.discoveries.contains(item.id) else { return false }
+        progress.discoveries.append(item.id)
+        return true
+    }
+
+    private func train(_ stat: StatKind, by amount: Int, engine: OpaquePointer) {
+        switch stat {
+        case .speed: progress.speedStat = min(100, progress.speedStat + amount)
+        case .bounce: progress.bounceStat = min(100, progress.bounceStat + amount)
+        case .charm: progress.charmStat = min(100, progress.charmStat + amount)
+        }
+        pushStats(engine)
     }
 
     /// Counts some care toward growing up, pushes his new look, and celebrates a new stage.
@@ -657,6 +944,7 @@ final class GameModel {
                         subtitle: growth.stage == .adult ? "All grown up" : "See how in Growth",
                         symbol: "leaf.fill"))
             send(Int32(SYM_ACTION_CELEBRATE))
+            CuteAudio.shared.celebrate()
             noticeHaptic.notificationOccurred(.success)
         } else if growth.stage != .baby, let now = growth.strongest, now != trait, trait == nil {
             show(Banner(title: "Something is growing", subtitle: "\(now.title): \(now.how.lowercased())", symbol: now.symbol))
@@ -676,6 +964,7 @@ final class GameModel {
         show(Banner(title: "\(creature.name) grew \(creature.pattern.title.lowercased())!",
                     subtitle: "His own pattern, from how you care for him", symbol: "sparkles"))
         send(Int32(SYM_ACTION_CELEBRATE))
+        CuteAudio.shared.celebrate()
         noticeHaptic.notificationOccurred(.success)
         return true
     }
@@ -694,6 +983,14 @@ final class GameModel {
 
     private func pushHat(_ engine: OpaquePointer) {
         sym_engine_set_accessory(engine, Int32(creature == nil ? 0 : progress.wornHat))
+    }
+
+    private func pushStats(_ engine: OpaquePointer) {
+        sym_engine_set_stats(engine, progress.speedMultiplier, progress.bounceMultiplier, progress.charmMultiplier)
+    }
+
+    private func pushDecor(_ engine: OpaquePointer) {
+        sym_engine_set_decor(engine, progress.builtLandmarks)
     }
 
     private func show(_ next: Banner) {
@@ -974,6 +1271,7 @@ final class GameModel {
         let named = slot >= 0 && slot < 4 ? slots[slot] : nil
         if GameModel.has(events, UInt32(SYM_EVENT_PAL_PETTED)) {
             softHaptic?.impactOccurred(intensity: 0.6)
+            CuteAudio.shared.petPurr()
             if let creature {
                 creature.happiness = clamp(creature.happiness + 0.02)
                 dirty = true
@@ -981,12 +1279,17 @@ final class GameModel {
         }
         if GameModel.has(events, UInt32(SYM_EVENT_CUDDLED)), cuddling {
             cuddling = false
+            CuteAudio.shared.celebrate()
             if let mate = partner(), cuddleBlocker() == nil {
                 layEgg(with: Genes(mate), partnerName: mate.name)
             }
         }
+        if GameModel.has(events, UInt32(SYM_EVENT_HATCHED)) {
+            CuteAudio.shared.celebrate()
+        }
         if GameModel.has(events, UInt32(SYM_EVENT_PAL_ARRIVED)), let named, named.hasPrefix("v:"),
            let friend = nearby.friend(String(named.dropFirst(2))), let creature {
+            CuteAudio.shared.happyChirp()
             show(Banner(title: "\(friend.profile.name) came to play", subtitle: "Visiting \(creature.name) from a phone nearby",
                         symbol: "dot.radiowaves.left.and.right"))
             lightHaptic?.impactOccurred()
@@ -1157,6 +1460,8 @@ final class GameModel {
     func scenePhaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .active:
+            CuteAudio.shared.setActive(true)
+            syncAudioEnvironment()
             if let creature {
                 creature.applyBackgroundDecay()
                 dirty = true
@@ -1170,6 +1475,7 @@ final class GameModel {
                 lastClockPush = CACurrentMediaTime()
             }
         case .background:
+            CuteAudio.shared.setActive(false)
             nearby.stop()
             visitorLeft()
             guard let creature else { return }

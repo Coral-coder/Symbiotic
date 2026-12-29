@@ -56,6 +56,13 @@ void sym_engine_set_clear_view(SymEngine *engine, int32_t on);
 #define SYM_ACTION_SEEK 6
 #define SYM_ACTION_STOP_GAME 7
 #define SYM_ACTION_CELEBRATE 8
+#define SYM_ACTION_FLUTTER 9
+#define SYM_ACTION_FISH 10
+#define SYM_ACTION_TRICK_SPIN 11
+#define SYM_ACTION_TRICK_SING 12
+#define SYM_ACTION_TRICK_SNIFF 13
+#define SYM_ACTION_TRICK_BOING 14
+#define SYM_ACTION_TRICK_ZOOM 15
 void sym_engine_action(SymEngine *engine, int32_t action);
 
 // events since the last call, as bits; the app turns them into need changes and haptics.
@@ -66,25 +73,40 @@ void sym_engine_action(SymEngine *engine, int32_t action);
 #define SYM_EVENT_WOKE     16u  // Bubble woke up
 #define SYM_EVENT_POKED    32u  // Bubble was tapped
 #define SYM_EVENT_SPLASH   64u  // Bubble walked into the pond
-#define SYM_EVENT_CAUGHT   128u  // Berry Rush: a good berry caught
+#define SYM_EVENT_CAUGHT   128u  // Berry Rush / Flutter: a good catch
 #define SYM_EVENT_SOUR     256u  // Berry Rush: a sour berry eaten
 #define SYM_EVENT_FOUND    512u  // Hide and Seek: Bubble was found
 #define SYM_EVENT_GAME_OVER 1024u // a mini-game ran its course; read the final score with sym_engine_play_state
-#define SYM_EVENT_GOLD     2048u // Berry Rush: the berry caught was golden
+#define SYM_EVENT_GOLD     2048u // a golden/rare/perfect catch
 #define SYM_EVENT_MISSED   4096u // Berry Rush: a good berry spoiled on the ground
 #define SYM_EVENT_PAL_PETTED  8192u   // a pal was tapped (sym_engine_take_pal_slot says which)
 #define SYM_EVENT_CUDDLED     16384u  // a cuddle with a pal finished (time for an egg)
 #define SYM_EVENT_HATCHED     32768u  // an egg became a baby
 #define SYM_EVENT_PAL_ARRIVED 65536u  // a visitor reached Bubble
 #define SYM_EVENT_PAL_LEFT    131072u // a visitor walked off; its slot is empty again
+#define SYM_EVENT_GIGGLE      262144u   // Hide and Seek: Bubble giggled (hint_proximity says how close)
+#define SYM_EVENT_TRICK       524288u   // Bubble performed a trick
+#define SYM_EVENT_FORAGE      1048576u  // Bubble collected an island forageable (last_item = id)
+#define SYM_EVENT_DIG         2097152u  // Bubble dug up a buried treasure (last_item = id)
+#define SYM_EVENT_BUTTERFLY   4194304u  // Caught/tapped a butterfly or firefly (last_item = id)
+#define SYM_EVENT_FISH_BITE   8388608u  // Pond Fishing: a fish bit the bobber
+#define SYM_EVENT_FISH_CAUGHT 16777216u // Pond Fishing: reeled in a fish (last_item = id)
+#define SYM_EVENT_FISH_MISS   33554432u // Pond Fishing: missed or tapped too early
+#define SYM_EVENT_FISH_CAST   67108864u // Pond Fishing: cast bobber into the pond
+#define SYM_EVENT_RALLY       134217728u // Ball Fetch: Bubble bumped the ball (rally = streak)
+#define SYM_EVENT_FISH_NIBBLE 268435456u // Pond Fishing: tiny nibble ripple
 uint32_t sym_engine_take_events(SymEngine *engine);
 // 1 while Bubble sleeps.
 int32_t sym_engine_is_sleeping(SymEngine *engine);
 // smoothed frames per second actually drawn (for the debug readout).
 float sym_engine_fps(SymEngine *engine);
 
-// what Bubble wears on his head: 0 nothing, 1 sprout, 2 daisy, 3 bow, 4 party hat, 5 crown.
+// what Bubble wears on his head: 0 nothing, 1 sprout, 2 daisy, 3 bow, 4 party hat, 5 crown, 6 wizard, 7 halo, 8 mushroom.
 void sym_engine_set_accessory(SymEngine *engine, int32_t accessory);
+// trainable stat multipliers (speed, bounce, charm).
+void sym_engine_set_stats(SymEngine *engine, float speed_mult, float bounce_mult, float charm_mult);
+// bitmask of built island landmarks (1 campfire, 2 lanterns, 4 dock, 8 arch, 16 canopy, 32 chimes).
+void sym_engine_set_decor(SymEngine *engine, uint32_t decor_mask);
 
 // how grown Bubble is and what care has given him. size: 1 is the size of earlier builds (0.5..1.3).
 // plump, ears, tuft, antenna, tail: 0..1. pattern: 0 none, 1 spots, 2 stripes, 3 clouds, 4 hearts; pattern_amount 0..1.
@@ -105,12 +127,7 @@ int32_t sym_engine_take_pal_slot(SymEngine *engine);
 // the kind in a slot now (0 when empty).
 int32_t sym_engine_pal_kind(SymEngine *engine, int32_t slot);
 
-// the mini-game being played. game: 0 none, 1 Berry Rush, 2 Hide and Seek. After SYM_EVENT_GAME_OVER, game is 0 and
-// score, best_combo and caught still hold the finished game's results until the next game starts.
-// Hide and Seek: phase 0 while Bubble hides (cover the screen and count; time_left counts down), 1 while the player
-// looks (time_left counts up the seconds spent), 2 just after he was found (last_gain is that round's points).
-// Berry Rush: time_left is the seconds left; last_gain is the points of the last berry (negative for a sour one).
-// bubble_x / bubble_y: the top of Bubble's head on screen in view points (for floating score labels).
+// the mini-game being played. game: 0 none, 1 Berry Rush, 2 Hide and Seek, 3 Butterfly Flutter, 4 Pond Fishing.
 typedef struct SymPlayState {
     int32_t game;
     int32_t score;
@@ -125,6 +142,9 @@ typedef struct SymPlayState {
     float bubble_x;
     float bubble_y;
     int32_t bubble_visible;
+    int32_t last_item;
+    int32_t rally;
+    float hint_proximity;
 } SymPlayState;
 void sym_engine_play_state(SymEngine *engine, SymPlayState *out);
 

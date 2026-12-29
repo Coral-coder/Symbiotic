@@ -84,6 +84,8 @@ pub struct Renderer {
     water_vb: wgpu::Buffer, water_ib: wgpu::Buffer, water_n: u32,
     part_buf: wgpu::Buffer, part_cap: usize, parts: Vec<InstG>,
     berry_mesh: usize, ball_mesh: usize,
+    campfire_mesh: usize, lantern_mesh: usize, dock_mesh: usize, arch_mesh: usize, canopy_mesh: usize, chimes_mesh: usize,
+    forage_mesh: usize, bobber_mesh: usize,
     // world facts for uniforms
     pond: [f32; 4],
     pub hues: [f32; 3],
@@ -274,6 +276,14 @@ impl Renderer {
                 Mk::Berry => meshes::berry(&mut m, def.variant),
                 Mk::Ball => meshes::ball(&mut m),
                 Mk::Cave => meshes::cave(&mut m, &mut rng),
+                Mk::Campfire => meshes::campfire(&mut m, &mut rng),
+                Mk::Lantern => meshes::lantern(&mut m, &mut rng),
+                Mk::Dock => meshes::dock(&mut m, &mut rng),
+                Mk::Arch => meshes::arch(&mut m, &mut rng),
+                Mk::Canopy => meshes::canopy(&mut m, &mut rng),
+                Mk::Chimes => meshes::chimes(&mut m, &mut rng),
+                Mk::Forage(fk) => meshes::forage(&mut m, &mut rng, fk),
+                Mk::Bobber => meshes::bobber(&mut m),
             }
             let radius = m.v.iter().map(|v| len(v.p)).fold(0.1f32, f32::max);
             let small = matches!(def.kind, Mk::Flower(_) | Mk::Mushroom(_) | Mk::Fern | Mk::Reeds | Mk::Lily(_));
@@ -285,7 +295,7 @@ impl Renderer {
         let vb = d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("props vb"), contents: bytemuck::cast_slice(&verts), usage: wgpu::BufferUsages::VERTEX });
         let ib = d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("props ib"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX });
         let insts: Vec<Vec<InstG>> = world.insts.iter().map(|l| l.iter().map(|i| [i.p[0], i.p[1], i.p[2], i.s, i.q[0], i.q[1], i.q[2], i.q[3], i.tint[0], i.tint[1], i.tint[2], i.ph]).collect()).collect();
-        let total: usize = insts.iter().map(|l| l.len()).sum::<usize>() + 8;
+        let total: usize = insts.iter().map(|l| l.len()).sum::<usize>() + 48;
         let inst_cap = total * 2;
         let inst_buf = d.create_buffer(&wgpu::BufferDescriptor { label: Some("instances"), size: (inst_cap * 48) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
 
@@ -305,6 +315,10 @@ impl Renderer {
             terr_n: ti.len() as u32, terr_ib, vb, ib, meshes, insts, inst_buf, inst_cap, scratch: Vec::with_capacity(inst_cap),
             water_n: wi.len() as u32, water_vb, water_ib, part_buf, part_cap, parts: Vec::with_capacity(part_cap),
             berry_mesh: mesh_index(Mk::Berry, 0), ball_mesh: mesh_index(Mk::Ball, 0),
+            campfire_mesh: mesh_index(Mk::Campfire, 0), lantern_mesh: mesh_index(Mk::Lantern, 0),
+            dock_mesh: mesh_index(Mk::Dock, 0), arch_mesh: mesh_index(Mk::Arch, 0),
+            canopy_mesh: mesh_index(Mk::Canopy, 0), chimes_mesh: mesh_index(Mk::Chimes, 0),
+            forage_mesh: mesh_index(Mk::Forage(0), 0), bobber_mesh: mesh_index(Mk::Bobber, 0),
             pond: [world.pond_r, world.pond_level, world.pond_c[0], world.pond_c[1]],
             hues: [195.0, 170.0, 320.0],
             dyn_t: 0.0, dyn_n: 0, dyn_sum: 0.0, dyn_cool: 3.0,
@@ -388,7 +402,10 @@ impl Renderer {
             sph, rip, misc: [self.pond[0], self.quality as f32, tr.gsp[0], tr.gsp[1]], moon: v4(lt.moon, lt.moon_light),
         };
         self.queue.write_buffer(&self.ubo, 0, bytemuck::bytes_of(&gu));
-        self.queue.write_buffer(&self.bubo, 0, bytemuck::bytes_of(&self.bubble_uniform(&game.pose(self.hues, needs_glow))));
+        let mut bub = self.bubble_uniform(&game.pose(self.hues, needs_glow));
+        let fever = if game.combo >= 5 { 0.65 } else if game.celebrate_t > 0.0 { 0.55 } else { 0.0 };
+        bub.form2[3] = fever;
+        self.queue.write_buffer(&self.bubo, 0, bytemuck::bytes_of(&bub));
         for (k, p) in game.pals.iter().enumerate() {
             if let Some(p) = p { self.queue.write_buffer(&self.pal_bufs[k].0, 0, bytemuck::bytes_of(&self.bubble_uniform(&p.pose(t)))); }
         }
@@ -405,6 +422,43 @@ impl Renderer {
         let mut dynamic: Vec<(usize, InstG)> = vec![];
         if let Some((p, _, _)) = game.berry { dynamic.push((self.berry_mesh, [p[0], p[1], p[2], 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0])); }
         if let Some((p, _, q, _)) = game.ball { dynamic.push((self.ball_mesh, [p[0], p[1], p[2], 1.0, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, 0.0])); }
+        if let Some(bp) = game.bobber { dynamic.push((self.bobber_mesh, [bp[0], bp[1], bp[2], 1.15, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0])); }
+        // Built cozy island landmarks
+        let dm = game.decor_mask;
+        if (dm & 1) != 0 {
+            let p = world.campfire_pos;
+            dynamic.push((self.campfire_mesh, [p[0], p[1] - 0.04, p[2], 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.1]));
+        }
+        if (dm & 2) != 0 {
+            for (k, &(lp, yaw)) in world.lantern_spots.iter().enumerate() {
+                let q = q_yaw(yaw);
+                dynamic.push((self.lantern_mesh, [lp[0], lp[1] - 0.04, lp[2], 1.0, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, k as f32 * 0.25]));
+            }
+        }
+        if (dm & 4) != 0 {
+            let p = world.dock_pos; let q = q_yaw(world.dock_yaw);
+            dynamic.push((self.dock_mesh, [p[0], p[1], p[2], 1.0, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, 0.0]));
+        }
+        if (dm & 8) != 0 {
+            let p = world.arch_pos; let q = q_yaw(world.arch_yaw);
+            dynamic.push((self.arch_mesh, [p[0], p[1] - 0.05, p[2], 1.0, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, 0.3]));
+        }
+        if (dm & 16) != 0 && !world.cave {
+            let p = world.nest;
+            dynamic.push((self.canopy_mesh, [p[0], p[1] - 0.04, p[2], 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.5]));
+        }
+        if (dm & 32) != 0 {
+            let p = world.chimes_pos; let q = q_yaw(world.chimes_yaw);
+            dynamic.push((self.chimes_mesh, [p[0], p[1] - 0.04, p[2], 1.0, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, 0.7]));
+        }
+        // Sparkling island forageables & buried treasure mounds (shown during free roam)
+        if game.play == crate::game::Play::None {
+            for f in &game.forage {
+                let q = q_yaw(f.spin + if f.mesh_kind == 4 { 0.0 } else { game.t * 0.65 });
+                let bob = if f.mesh_kind == 4 { 0.0 } else { (game.t * 2.4 + f.spin).sin() * 0.03 };
+                dynamic.push((self.forage_mesh + f.mesh_kind.min(4) as usize, [f.p[0], f.p[1] + bob, f.p[2], 1.15, q[0], q[1], q[2], q[3], 1.0, 1.0, 1.0, f.spin]));
+            }
+        }
         // Berry Rush: big bright berries that spin as they fall and pulse when they are about to spoil
         for b in &game.rush {
             let left = crate::game::berry_life(b.kind) - b.ground_t;
@@ -469,6 +523,14 @@ impl Renderer {
                 (0.42 + 0.5 * h, 0.35 + 0.6 * (1.0 - h))
             };
             self.parts.push([b.p[0], b.ground + 0.04, b.p[2], size, col[0], col[1], col[2], a, crate::game::P_RING as f32, 0.0, 0.5, if b.landed { 1.0 } else { 0.0 }]);
+        }
+        // Butterfly Flutter: bright butterflies + soft target rings on the ground
+        for b in &game.flutter {
+            if self.parts.len() + 2 >= self.part_cap { break; }
+            let size = if b.rare { 0.20 } else { 0.16 };
+            self.parts.push([b.p[0], b.p[1], b.p[2], size, b.col[0], b.col[1], b.col[2], 1.0, P_BUTTERFLY as f32, 0.3 * (b.phase * 2.0).sin(), 0.5, b.phase]);
+            let ring_s = if b.rare { 0.45 } else { 0.36 };
+            self.parts.push([b.p[0], b.ground + 0.04, b.p[2], ring_s, b.col[0], b.col[1], b.col[2], 0.72, P_RING as f32, 0.0, 0.5, 1.0]);
         }
         let day = 1.0 - lt.night;
         for c in &game.critters {

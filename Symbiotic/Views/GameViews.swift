@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The sheets the home screen can open.
 enum HomeSheet: String, Identifiable {
-    case games, wardrobe, goals, growth, family
+    case games, wardrobe, goals, growth, family, island, guide
     var id: String { rawValue }
 }
 
@@ -17,7 +17,7 @@ private func gameTint(_ game: MiniGame) -> Color {
 
 // MARK: - While a game runs
 
-/// Timer, score and streak for Berry Rush; the counting screen and the search bar for Hide and Seek.
+/// HUD overlay for whichever mini-game is running.
 struct GameHUD: View {
     let model: GameModel
 
@@ -27,6 +27,10 @@ struct GameHUD: View {
             RushHUD(model: model)
         case .seek:
             SeekHUD(model: model)
+        case .flutter:
+            FlutterHUD(model: model)
+        case .fish:
+            FishHUD(model: model)
         case nil:
             EmptyView()
         }
@@ -224,9 +228,119 @@ private struct SeekHUD: View {
     }
 
     private var hint: String {
-        if model.clock >= 25 { return "He's hopping so you can spot him" }
-        if model.clock >= 11 { return "Listen for giggles and look for music notes" }
+        if model.clock >= 22 { return "He's hopping so you can spot him!" }
+        if model.clock >= 8 { return "Listen closely for his giggles and look for music notes!" }
         return "Look behind bushes and rocks, then tap him. Drag to look around."
+    }
+}
+
+private struct FlutterHUD: View {
+    let model: GameModel
+
+    private var multiplier: Int { min(4, 1 + model.combo / 4) }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(alignment: .top) {
+                Pill(symbol: "timer", text: String(format: "0:%02d", max(0, model.clock)),
+                     tint: model.clock <= 5 ? rose : .primary)
+                Spacer()
+                VStack(spacing: 0) {
+                    Text("\(model.score)")
+                        .font(.system(size: 44, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(model.score)))
+                        .animation(.snappy, value: model.score)
+                    Text("FLUTTER")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                Spacer()
+                CloseButton { model.stopGame() }
+            }
+            if model.combo >= 2 {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles").foregroundStyle(gold)
+                    Text("\(model.combo) streak")
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    if multiplier > 1 {
+                        Text("x\(multiplier)")
+                            .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Capsule().fill(gold))
+                            .foregroundStyle(Color.black.opacity(0.75))
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+            Spacer(minLength: 0)
+            if model.clock > 32 {
+                Text("Tap butterflies or their rings to dash and catch them!")
+                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
+    }
+}
+
+private struct FishHUD: View {
+    let model: GameModel
+
+    private var promptTitle: String {
+        switch model.fishPhase {
+        case 1: return "TAP NOW! BITE!"
+        case 2: return "Nice catch!"
+        case 3: return "It got away!"
+        default: return "Wait for the splash..."
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(alignment: .top) {
+                Pill(symbol: "fish.fill", text: "\(max(1, model.fishRound)) of \(model.fishRounds)", tint: .primary)
+                Spacer()
+                VStack(spacing: 0) {
+                    Text("\(model.score)")
+                        .font(.system(size: 38, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                    Text("SCORE")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                Spacer()
+                CloseButton { model.stopGame() }
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                Image(systemName: model.fishPhase == 1 ? "exclamationmark.circle.fill" : "water.waves")
+                    .font(.system(size: 18, weight: .bold))
+                Text(promptTitle)
+                    .font(.system(.headline, design: .rounded, weight: .heavy))
+            }
+            .foregroundStyle(model.fishPhase == 1 ? Color.black.opacity(0.85) : .primary)
+            .padding(.horizontal, 22).padding(.vertical, 12)
+            .background(
+                model.fishPhase == 1
+                    ? AnyShapeStyle(gold)
+                    : AnyShapeStyle(.ultraThinMaterial),
+                in: Capsule()
+            )
+            .scaleEffect(model.fishPhase == 1 ? 1.1 : 1.0)
+            .animation(.spring(duration: 0.25, bounce: 0.5), value: model.fishPhase)
+            .allowsHitTesting(false)
+        }
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 22)
     }
 }
 
@@ -346,9 +460,12 @@ struct ResultsCard: View {
                     Stat(symbol: "star.fill", tint: gold, value: "+\(result.stars)", label: "stars")
                     Stat(symbol: "sparkles", tint: Color(hue: 0.55, saturation: 0.5, brightness: 1.0),
                          value: "+\(result.xp)", label: "XP")
-                    if result.game == .rush {
+                    switch result.game {
+                    case .rush, .flutter:
                         Stat(symbol: "flame.fill", tint: Color.orange, value: "\(result.bestCombo)", label: "best streak")
-                    } else {
+                    case .fish:
+                        Stat(symbol: "fish.fill", tint: gameTint(.fish), value: "\(result.caught)", label: "caught")
+                    case .seek:
                         Stat(symbol: "eye.fill", tint: leaf, value: "\(result.rounds)", label: "rounds")
                     }
                 }
@@ -529,7 +646,7 @@ struct GamesSheet: View {
     }
 
     private func card(_ game: MiniGame) -> some View {
-        let best = game == .rush ? model.progress.bestRush : model.progress.bestSeek
+        let best = model.bestScore(for: game)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
                 Image(systemName: game.symbol)
@@ -704,10 +821,23 @@ struct GoalsSheet: View {
                 HStack(spacing: 10) {
                     Fact(symbol: "flame.fill", tint: Color.orange, value: "\(progress.streak)",
                          label: progress.streak == 1 ? "day streak" : "days in a row")
+                    Fact(symbol: "book.closed.fill", tint: leaf,
+                         value: "\(progress.discoveries.count)/\(DiscoveryItem.all.count)",
+                         label: "field guide")
+                    Fact(symbol: "house.fill", tint: gold,
+                         value: "\(IslandLandmark.allCases.filter { progress.has($0) }.count)/\(IslandLandmark.allCases.count)",
+                         label: "landmarks")
+                }
+
+                HStack(spacing: 10) {
                     Fact(symbol: "cloud.rain.fill", tint: gameTint(.rush), value: "\(progress.bestRush)",
                          label: "best Rush")
                     Fact(symbol: "eye.fill", tint: gameTint(.seek), value: "\(progress.bestSeek)",
                          label: "best Seek")
+                    Fact(symbol: "sparkles", tint: gameTint(.flutter), value: "\(progress.bestFlutter)",
+                         label: "best Flutter")
+                    Fact(symbol: "fish.fill", tint: gameTint(.fish), value: "\(progress.bestFish)",
+                         label: "best Fish")
                 }
 
                 Text("Today's goals")
@@ -795,5 +925,196 @@ private struct Fact: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+// MARK: - Island builder
+
+struct IslandBuilderSheet: View {
+    let model: GameModel
+    let creature: Creature
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Island Decor")
+                        .font(.system(.title2, design: .rounded, weight: .heavy))
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Image(systemName: "star.fill")
+                            .foregroundStyle(gold)
+                        Text("\(creature.points)")
+                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .monospacedDigit()
+                    }
+                }
+                .padding(.top, 8)
+                Text("Build cozy landmarks right onto your 3D meadow. Each one unlocks a permanent perk.")
+                    .font(.system(.subheadline, design: .rounded))
+                    .foregroundStyle(.secondary)
+
+                ForEach(IslandLandmark.allCases) { landmark in
+                    landmarkRow(landmark)
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private func landmarkRow(_ landmark: IslandLandmark) -> some View {
+        let built = model.progress.has(landmark)
+        let affordable = creature.points >= landmark.price
+        return HStack(spacing: 14) {
+            Image(systemName: landmark.symbol)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(built ? Color.white : .primary)
+                .frame(width: 48, height: 48)
+                .background(built ? AnyShapeStyle(leaf) : AnyShapeStyle(Color.primary.opacity(0.08)),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(landmark.title)
+                    .font(.system(.headline, design: .rounded, weight: .bold))
+                Text(landmark.perk)
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            if built {
+                Label("Built", systemImage: "checkmark.circle.fill")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(leaf)
+            } else {
+                Button {
+                    model.build(landmark)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("\(landmark.price)")
+                            .monospacedDigit()
+                    }
+                    .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                    .foregroundStyle(affordable ? Color.black.opacity(0.8) : .secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(affordable ? gold : Color.primary.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
+                .disabled(!affordable)
+            }
+        }
+        .padding(14)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+// MARK: - Field guide & trainable stats
+
+struct FieldGuideSheet: View {
+    let model: GameModel
+    let name: String
+
+    private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10),
+                           GridItem(.flexible(), spacing: 10)]
+
+    var body: some View {
+        let found = Set(model.progress.discoveries)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Text("\(name)'s Guide")
+                        .font(.system(.title2, design: .rounded, weight: .heavy))
+                    Spacer()
+                    Text("\(found.count) / \(DiscoveryItem.all.count)")
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                .padding(.top, 8)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Companion Stats")
+                        .font(.system(.headline, design: .rounded, weight: .bold))
+                    ForEach(StatKind.allCases) { stat in
+                        statRow(stat)
+                    }
+                }
+                .padding(14)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+                ForEach(DiscoveryItem.Category.allCases, id: \.self) { category in
+                    let items = DiscoveryItem.all.filter { $0.category == category }
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(category.rawValue)
+                                .font(.system(.headline, design: .rounded, weight: .bold))
+                            Spacer()
+                            Text("\(items.filter { found.contains($0.id) }.count)/\(items.count)")
+                                .font(.system(.caption, design: .rounded, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        LazyVGrid(columns: columns, spacing: 10) {
+                            ForEach(items) { item in
+                                discoveryTile(item, discovered: found.contains(item.id))
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private func statRow(_ stat: StatKind) -> some View {
+        let value = model.progress.statValue(stat)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Image(systemName: stat.symbol)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(gold)
+                Text(stat.title)
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                Spacer()
+                Text("\(value) / 100")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            ProgressView(value: Double(value), total: 100)
+                .tint(gold)
+            Text(stat.detail)
+                .font(.system(.caption2, design: .rounded))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func discoveryTile(_ item: DiscoveryItem, discovered: Bool) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: discovered ? item.symbol : "questionmark")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(discovered ? (item.rare ? gold : leaf) : .secondary)
+                .frame(height: 28)
+            Text(discovered ? item.name : "???")
+                .font(.system(.caption, design: .rounded, weight: .bold))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            Text(discovered ? (item.rare ? "Rare" : "Found") : "Undiscovered")
+                .font(.system(.caption2, design: .rounded, weight: .semibold))
+                .foregroundStyle(discovered && item.rare ? gold : .secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 92)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 10)
+        .background(Color.primary.opacity(discovered ? 0.08 : 0.04),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(discovered && item.rare ? gold.opacity(0.7) : .clear, lineWidth: 1.5)
+        )
+        .opacity(discovered ? 1 : 0.6)
     }
 }

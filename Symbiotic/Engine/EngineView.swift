@@ -20,6 +20,8 @@ final class EngineView: UIView {
     private var seed: UInt32
     private var pixelWidth: UInt32 = 0
     private var pixelHeight: UInt32 = 0
+    private var viewWidthPt: CGFloat = 0
+    private var viewHeightPt: CGFloat = 0
     private var creationFailed = false
 
     private var displayLink: CADisplayLink?
@@ -40,6 +42,7 @@ final class EngineView: UIView {
         super.init(frame: .zero)
         isOpaque = true
         isMultipleTouchEnabled = true
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backgroundColor = UIColor(red: 0.66, green: 0.82, blue: 0.95, alpha: 1)
         inBackground = UIApplication.shared.applicationState == .background
 
@@ -62,6 +65,11 @@ final class EngineView: UIView {
         scroll.maximumNumberOfTouches = 0
         scroll.cancelsTouchesInView = false
         addGestureRecognizer(scroll)
+
+        registerForTraitChanges([UITraitDisplayScale.self]) { (self: EngineView, _) in
+            self.setNeedsLayout()
+            self.syncDrawableSize()
+        }
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(appDidEnterBackground),
@@ -105,6 +113,8 @@ final class EngineView: UIView {
         engine = nil
         pixelWidth = 0
         pixelHeight = 0
+        viewWidthPt = 0
+        viewHeightPt = 0
     }
 
     // MARK: - Layout
@@ -128,15 +138,21 @@ final class EngineView: UIView {
         }
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
+    /// Keeps CAMetalLayer.drawableSize and the Rust swapchain locked to the view's live bounds,
+    /// including mid-transition folds/unfolds and Split View resizes on iPhone Duo and iPad.
+    @discardableResult
+    private func syncDrawableSize() -> (UInt32, UInt32)? {
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
         let scale = displayScale
-        contentScaleFactor = scale
-        metalLayer.contentsScale = scale
+        if contentScaleFactor != scale { contentScaleFactor = scale }
+        if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
 
         let widthPx = UInt32(max(1, (bounds.width * scale).rounded()))
         let heightPx = UInt32(max(1, (bounds.height * scale).rounded()))
-        guard bounds.width > 0, bounds.height > 0 else { return }
+        let targetDrawable = CGSize(width: CGFloat(widthPx), height: CGFloat(heightPx))
+        if metalLayer.drawableSize != targetDrawable {
+            metalLayer.drawableSize = targetDrawable
+        }
 
         if let engine {
             if widthPx != pixelWidth || heightPx != pixelHeight {
@@ -144,9 +160,19 @@ final class EngineView: UIView {
                 pixelHeight = heightPx
                 sym_engine_resize(engine, widthPx, heightPx)
             }
-            sym_engine_set_view_size(engine, Float(bounds.width), Float(bounds.height))
-            return
+            if bounds.width != viewWidthPt || bounds.height != viewHeightPt {
+                viewWidthPt = bounds.width
+                viewHeightPt = bounds.height
+                sym_engine_set_view_size(engine, Float(bounds.width), Float(bounds.height))
+            }
         }
+        return (widthPx, heightPx)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let (widthPx, heightPx) = syncDrawableSize() else { return }
+        if engine != nil { return }
         guard !creationFailed else { return }
 
         let layerPointer = Unmanaged.passUnretained(metalLayer).toOpaque()
@@ -157,6 +183,8 @@ final class EngineView: UIView {
             return
         }
         engine = created
+        viewWidthPt = bounds.width
+        viewHeightPt = bounds.height
         sym_engine_set_view_size(created, Float(bounds.width), Float(bounds.height))
         pixelWidth = widthPx
         pixelHeight = heightPx
@@ -186,6 +214,7 @@ final class EngineView: UIView {
 
     fileprivate func step(_ link: CADisplayLink) {
         guard let engine else { return }
+        syncDrawableSize()
         let now = link.targetTimestamp
         var dt = lastTimestamp > 0 ? now - lastTimestamp : 1.0 / 60.0
         lastTimestamp = now

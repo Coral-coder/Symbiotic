@@ -21,18 +21,37 @@ pub const EV_CUDDLED: u32 = 16384;
 pub const EV_HATCHED: u32 = 32768;
 pub const EV_PAL_ARRIVED: u32 = 65536;
 pub const EV_PAL_LEFT: u32 = 131072;
+pub const EV_GIGGLE: u32 = 262144;
+pub const EV_TRICK: u32 = 524288;
+pub const EV_FORAGE: u32 = 1048576;
+pub const EV_DIG: u32 = 2097152;
+pub const EV_BUTTERFLY: u32 = 4194304;
+pub const EV_FISH_BITE: u32 = 8388608;
+pub const EV_FISH_CAUGHT: u32 = 16777216;
+pub const EV_FISH_MISS: u32 = 33554432;
+pub const EV_FISH_CAST: u32 = 67108864;
+pub const EV_RALLY: u32 = 134217728;
+pub const EV_FISH_NIBBLE: u32 = 268435456;
 
 /// the mini-game being played
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Play { None, Rush, Seek }
+pub enum Play { None, Rush, Seek, Flutter, Fish }
 pub const B_RED: u32 = 0;
 pub const B_GOLD: u32 = 1;
 pub const B_SOUR: u32 = 2;
 /// a berry in Berry Rush: falls from the sky, waits on the ground a few seconds, then spoils
 #[derive(Clone, Copy)]
 pub struct RushBerry { pub p: V3, pub v: V3, pub kind: u32, pub ground_t: f32, pub landed: bool, pub spin: f32, pub ground: f32 }
+/// a forageable or buried treasure mound on the island during free roam
+#[derive(Clone, Copy)]
+pub struct ForageSpot { pub p: V3, pub mesh_kind: u32, pub item_id: i32, pub spin: f32, pub age: f32 }
+/// a bright fluttery butterfly in the Butterfly Flutter mini-game
+#[derive(Clone, Copy)]
+pub struct FlutterBug { pub p: V3, pub home: V3, pub col: V3, pub rare: bool, pub phase: f32, pub life: f32, pub ground: f32 }
 pub const RUSH_TIME: f32 = 45.0;
+pub const FLUTTER_TIME: f32 = 38.0;
 pub const SEEK_ROUNDS: u32 = 3;
+pub const FISH_ROUNDS: u32 = 5;
 pub const HIDE_TIME: f32 = 3.4;
 const SEEK_GIVE_UP: f32 = 50.0;
 pub fn berry_life(kind: u32) -> f32 { if kind == B_GOLD { 2.8 } else { 3.8 } }
@@ -158,12 +177,21 @@ pub struct Game {
     pub blink: f32, next_blink: f32,
     pub look: [f32; 2], look_target: V3,
     pub happy_eyes: f32, pub mouth_open: f32, pub smile: f32, pub blush: f32, pub sleep_k: f32, pub surprise: f32,
-    pub chew: f32, pub sour: f32, pub eager: f32, pub sad: f32, chew_t: f32, sour_t: f32, celebrate_t: f32,
+    pub chew: f32, pub sour: f32, pub eager: f32, pub sad: f32, chew_t: f32, sour_t: f32, pub celebrate_t: f32,
     pet_t: f32, pet_cool: f32, pet_hand: Option<V3>,
     // mini-games
     pub play: Play, pub play_t: f32, pub score: i32, pub combo: u32, pub best_combo: u32, pub caught: u32, pub last_gain: i32,
+    pub last_item: i32, pub rally: u32, pub hint_proximity: f32,
     spawn_t: f32, pub rush: Vec<RushBerry>, pub arena: V3,
     pub seek_round: u32, pub seek_phase: u32, pub seek_t: f32, seek_misses: u32, hide: Option<V3>, next_hint: f32,
+    pub flutter: Vec<FlutterBug>,
+    pub fish_round: u32, pub fish_phase: u32, pub fish_t: f32, fish_wait: f32, fish_window: f32, fish_nibble: f32,
+    pub bobber: Option<V3>,
+    // cozy island sandbox: forageables, tricks, landmarks & trainable stat multipliers
+    pub forage: Vec<ForageSpot>, forage_t: f32,
+    pub decor_mask: u32,
+    pub speed_mult: f32, pub bounce_mult: f32, pub charm_mult: f32,
+    spin_t: f32, sing_t: f32, sing_note_t: f32,
     pub accessory: u32,
     /// the other creatures on the island (pals.rs), and which one the last pal event was about
     pub pals: [Option<crate::pals::Pal>; crate::pals::MAX_PALS], pub pal_touched: i32,
@@ -215,8 +243,16 @@ impl Game {
             chew: 0.0, sour: 0.0, eager: 0.0, sad: 0.0, chew_t: 0.0, sour_t: 0.0, celebrate_t: 0.0,
             pet_t: 0.0, pet_cool: 0.0, pet_hand: None,
             play: Play::None, play_t: 0.0, score: 0, combo: 0, best_combo: 0, caught: 0, last_gain: 0,
+            last_item: 0, rally: 0, hint_proximity: 0.0,
             spawn_t: 0.0, rush: vec![], arena: pos,
             seek_round: 0, seek_phase: 0, seek_t: 0.0, seek_misses: 0, hide: None, next_hint: 0.0,
+            flutter: vec![],
+            fish_round: 0, fish_phase: 0, fish_t: 0.0, fish_wait: 0.0, fish_window: 0.0, fish_nibble: 0.0,
+            bobber: None,
+            forage: vec![], forage_t: 2.5,
+            decor_mask: 0,
+            speed_mult: 1.0, bounce_mult: 1.0, charm_mult: 1.0,
+            spin_t: 0.0, sing_t: 0.0, sing_note_t: 0.0,
             accessory: 0, pals: Default::default(), pal_touched: -1, size: 1.0, plump: 0.0, form: [0.0; 4], pattern: [0.0; 2],
             berry: None, ball: None, kicks: 0, solo_ball: false, kick_goal: 6, romp_bow: 0.0, romp_jump: 0.0, path: vec![], path_i: 0, path_goal: [0.0; 3], path_t: 0.0, particles: vec![], critters: vec![], ripples: vec![], tap_mark: None,
             hunger: 0.8, energy: 0.8, happiness: 0.8, hour: 13.0, events: 0,
@@ -224,6 +260,7 @@ impl Game {
             touch: None, view_w: 390.0, view_h: 844.0,
             cam: Cam { eye: [0.0; 3], at: [0.0; 3], fov: 0.9, aspect, view: [0.0; 16], proj: [0.0; 16], vp: [0.0; 16] },
         };
+        for _ in 0..4 { g.spawn_forage(w); }
         for k in 0..4 { let f = g.ideal_foot(w, k, 0.0); g.feet[k] = Foot { pos: f, from: f, to: f, t: 1.0, swing: false, dur: 0.2 }; }
         // butterflies by day, fireflies by night
         for k in 0..7 {
@@ -352,6 +389,10 @@ impl Game {
     pub fn zoom(&mut self, f: f32) { if f > 0.0 { self.cam_dist = clamp(self.cam_dist / f, CAM_MIN, CAM_MAX); self.cam_idle = 0.0; } }
 
     fn tap(&mut self, w: &World, x: f32, y: f32, on_bubble: bool) {
+        if self.play == Play::Fish {
+            self.fish_tap(w);
+            return;
+        }
         if self.play == Play::Seek {
             if self.seek_phase != 1 { return; }
             if on_bubble { self.found(None); return; }
@@ -363,7 +404,18 @@ impl Game {
             }
             return;
         }
-        if !on_bubble && self.tap_pal(x, y) { return; }
+        if self.play == Play::Flutter {
+            let hit_bug = self.flutter.iter().find_map(|b| {
+                let (sx, sy, vis) = self.to_screen(b.p);
+                if vis && len2(sx - x, sy - y) < 58.0 { Some([b.p[0], b.ground, b.p[2]]) } else { None }
+            });
+            if let Some(spot) = hit_bug {
+                self.target = spot; self.has_target = true; self.set_mode(Mode::GoTo, 12.0);
+                self.look_target = add(spot, [0.0, 0.6, 0.0]);
+                return;
+            }
+        }
+        if self.play == Play::None && !on_bubble && self.tap_pal(x, y) { return; }
         if on_bubble {
             self.events |= EV_POKED;
             self.surprise = 1.0; self.wob = 0.9; self.wob_dir = norm(sub(self.body_center(), self.cam.eye));
@@ -373,6 +425,36 @@ impl Game {
             let c = self.body_center();
             for _ in 0..5 { self.spawn(P_SPARK, add(c, [self.rng.r(-0.3, 0.3), 0.3, self.rng.r(-0.3, 0.3)]), [self.rng.r(-0.6, 0.6), self.rng.r(0.8, 1.6), self.rng.r(-0.6, 0.6)], 0.7, 0.09, [1.0, 0.95, 0.7]); }
             return;
+        }
+        // In free roam: tapping a fluttering butterfly/firefly pops sparkles & logs a critter discovery!
+        if self.play == Play::None {
+            let hit_critter = self.critters.iter().enumerate().find_map(|(idx, c)| {
+                let (sx, sy, vis) = self.to_screen(c.p);
+                if vis && len2(sx - x, sy - y) < 42.0 { Some((idx, c.p, c.col, c.kind)) } else { None }
+            });
+            if let Some((idx, cp, col, kind)) = hit_critter {
+                self.events |= EV_BUTTERFLY;
+                self.last_item = if kind == P_FIREFLY { 13 } else { 10 + (idx % 3) as i32 };
+                self.look_target = cp;
+                for _ in 0..8 {
+                    self.spawn(P_SPARK, cp, [self.rng.r(-0.9, 0.9), self.rng.r(0.5, 1.6), self.rng.r(-0.9, 0.9)], 0.85, 0.08, col);
+                }
+                if self.mode != Mode::Sleep && self.mode != Mode::ToBed { self.hop(2.6); }
+                return;
+            }
+            // Tapping a sparkling forageable or buried treasure mound sends Bubble straight to collect/dig it!
+            let hit_forage = self.forage.iter().find_map(|f| {
+                let (sx, sy, vis) = self.to_screen(add(f.p, [0.0, 0.12, 0.0]));
+                if vis && len2(sx - x, sy - y) < 48.0 { Some(f.p) } else { None }
+            });
+            if let Some(fp) = hit_forage {
+                if self.mode != Mode::Sleep && self.mode != Mode::ToBed {
+                    self.target = fp; self.has_target = true; self.set_mode(Mode::GoTo, 18.0);
+                    self.tap_mark = Some((fp, 0.0));
+                    self.look_target = fp;
+                }
+                return;
+            }
         }
         let (ro, rd) = self.ray(x, y);
         let Some((p, water)) = w.raycast(ro, rd) else { return };
@@ -419,14 +501,14 @@ impl Game {
                 self.look_target = spot; self.surprise = 0.4;
                 self.set_mode(Mode::Food, 12.0);
             }
-            2 => { // play: the ball bounces in from the camera side and rolls past Bubble
+            2 => { // play: the ball bounces in from the camera side and rolls past Bubble (or starts a rally!)
                 if self.mode == Mode::Sleep || self.mode == Mode::ToBed || self.play != Play::None { return; }
                 let to_cam = norm([self.cam.eye[0] - self.pos[0], 0.0, self.cam.eye[2] - self.pos[2]]);
                 let side = [-to_cam[2], 0.0, to_cam[0]];
                 let start = add(add(self.pos, mul(to_cam, 2.2)), [0.0, 1.8, 0.0]);
                 let v = add(mul(to_cam, -2.2), add(mul(side, self.rng.r(-1.2, 1.2)), [0.0, 2.0, 0.0]));
                 self.ball = Some((add(start, mul(side, 0.3)), v, [0.0, 0.0, 0.0, 1.0], 0.0));
-                self.kicks = 0; self.solo_ball = false; self.kick_goal = 6 + self.rng.i(5) as u32;
+                self.kicks = 0; self.rally = 0; self.solo_ball = false; self.kick_goal = 6 + self.rng.i(5) as u32;
                 self.set_mode(Mode::Ball, 40.0);
                 self.surprise = 0.5;
             }
@@ -439,18 +521,64 @@ impl Game {
             6 => self.start_seek(w),
             7 => self.stop_play(),
             8 => { if self.mode != Mode::Sleep { self.celebrate_t = 2.6; } }
+            9 => self.start_flutter(w),
+            10 => self.start_fish(w),
+            11..=15 => self.do_trick(w, a - 10),
             _ => {}
+        }
+    }
+    fn do_trick(&mut self, w: &World, which: i32) {
+        if self.mode == Mode::Sleep || self.mode == Mode::ToBed || self.play != Play::None { return; }
+        self.events |= EV_TRICK;
+        self.last_item = which;
+        let c = self.body_center();
+        match which {
+            1 => { // Spin
+                self.spin_t = 1.15;
+                self.hop(3.2 * self.bounce_mult);
+                self.wob = 0.7; self.happy_eyes = 1.0;
+                for _ in 0..8 { self.spawn(P_SPARK, add(c, [self.rng.r(-0.3, 0.3), 0.25, self.rng.r(-0.3, 0.3)]), [self.rng.r(-1.0, 1.0), self.rng.r(0.8, 1.8), self.rng.r(-1.0, 1.0)], 0.9, 0.09, [1.0, 0.85, 0.4]); }
+            }
+            2 => { // Sing
+                self.sing_t = 2.6; self.sing_note_t = 0.05;
+                self.has_target = false; self.set_mode(Mode::Idle, 2.8);
+                self.happy_eyes = 1.0; self.blush = 0.9;
+            }
+            3 => { // Sniff & Dig
+                let a = self.yaw;
+                let spot = [self.pos[0] + a.sin() * 0.65, w.height(self.pos[0] + a.sin() * 0.65, self.pos[2] + a.cos() * 0.65) + 0.05, self.pos[2] + a.cos() * 0.65];
+                self.sniff_at = spot; self.sniff_t = 1.8;
+                self.has_target = false; self.set_mode(Mode::Idle, 2.0);
+                // If near a forage spot, collect it immediately!
+                if let Some(i) = self.forage.iter().position(|f| len2(f.p[0] - self.pos[0], f.p[2] - self.pos[2]) < 2.2) {
+                    let f = self.forage.remove(i);
+                    self.collect_forage(f);
+                } else {
+                    for _ in 0..6 { self.spawn(P_SPARK, spot, [self.rng.r(-0.7, 0.7), self.rng.r(0.4, 1.1), self.rng.r(-0.7, 0.7)], 0.65, 0.07, [0.78, 0.62, 0.42]); }
+                }
+            }
+            4 => { // Super Boing
+                self.hop(5.6 * self.bounce_mult);
+                self.sq_v -= 5.0; self.wob = 0.95; self.surprise = 0.8;
+                for _ in 0..10 { self.spawn(P_SPARK, add(c, [0.0, 0.1, 0.0]), [self.rng.r(-1.2, 1.2), self.rng.r(0.8, 2.2), self.rng.r(-1.2, 1.2)], 0.9, 0.1, [0.55, 0.88, 1.0]); }
+                self.spawn(P_HEART, add(c, [0.0, 0.55, 0.0]), [0.0, 0.7, 0.0], 1.4, 0.15, [1.0, 0.45, 0.65]);
+            }
+            _ => { // Zoomies (triggers the built-in Romp!)
+                self.start_romp(w);
+            }
         }
     }
     fn wake(&mut self) {
         if self.mode == Mode::Sleep { self.events |= EV_WOKE; }
         self.set_mode(Mode::Wake, 1.4); self.sq_v += 3.0;
     }
-    fn hop(&mut self, v: f32) { if self.hop_y <= 0.001 { self.hop_v = v; self.sq_v -= 3.0; } }
+    fn hop(&mut self, v: f32) { if self.hop_y <= 0.001 { self.hop_v = v * self.bounce_mult.clamp(0.85, 1.35); self.sq_v -= 3.0; } }
 
     // ---------- mini-games ----------
     fn clear_play(&mut self) {
         for b in std::mem::take(&mut self.rush) { self.pop(b.p, b.kind); }
+        self.flutter.clear();
+        self.bobber = None;
         self.play = Play::None; self.hide = None;
         self.cam_dist = 7.0; self.cam_pitch = 0.38;
     }
@@ -475,6 +603,8 @@ impl Game {
     fn reset_play(&mut self) {
         self.score = 0; self.combo = 0; self.best_combo = 0; self.caught = 0; self.last_gain = 0;
         self.seek_round = 0; self.seek_phase = 0; self.seek_t = 0.0; self.seek_misses = 0;
+        self.fish_round = 0; self.fish_phase = 0; self.fish_t = 0.0; self.fish_wait = 0.0; self.fish_window = 0.0; self.fish_nibble = 0.0;
+        self.bobber = None; self.flutter.clear(); self.hint_proximity = 0.0;
         self.berry = None; self.ball = None; self.pet_t = 0.0;
     }
     /// Berry Rush: berries rain onto the meadow for 45 seconds. Tap the ground to send Bubble after them; gold ones are
@@ -556,6 +686,229 @@ impl Game {
         }
     }
 
+    /// Butterfly Flutter: chase shimmering meadow butterflies for 38 seconds!
+    fn start_flutter(&mut self, w: &World) {
+        if self.mode == Mode::Sleep || self.mode == Mode::ToBed { self.events |= EV_WOKE; }
+        self.clear_play(); self.reset_play();
+        self.play = Play::Flutter; self.play_t = FLUTTER_TIME; self.spawn_t = 0.3;
+        self.arena = self.pos; self.has_target = false;
+        self.set_mode(Mode::Idle, 1.0e3);
+        self.cam_dist = 8.4; self.cam_pitch = 0.68; self.cam_idle = 0.0;
+        self.surprise = 0.7; self.hop(3.4);
+        for _ in 0..3 { self.spawn_flutter_bug(w); }
+    }
+    fn spawn_flutter_bug(&mut self, w: &World) {
+        let c = lerp3(self.arena, self.pos, 0.45);
+        for _ in 0..24 {
+            let a = self.rng.r(0.0, TAU); let d = self.rng.r(1.6, 5.2);
+            let (x, z) = (c[0] + a.cos() * d, c[2] + a.sin() * d);
+            if !w.walkable(x, z) { continue; }
+            let g = w.height(x, z);
+            let rare = self.rng.chance(0.18);
+            let col = if rare { [1.0, 0.88, 0.28] } else {
+                [[1.0, 0.52, 0.78], [0.42, 0.78, 1.0], [0.78, 0.58, 1.0], [1.0, 0.72, 0.32]][self.rng.i(4)]
+            };
+            let phase = self.rng.r(0.0, TAU);
+            self.flutter.push(FlutterBug { p: [x, g + 0.75, z], home: [x, g, z], col, rare, phase, life: if rare { 6.0 } else { 8.5 }, ground: g });
+            return;
+        }
+    }
+    fn flutter_step(&mut self, w: &World, dt: f32) {
+        self.play_t -= dt;
+        self.spawn_t -= dt;
+        if self.play_t > 2.0 && self.spawn_t <= 0.0 && self.flutter.len() < 6 {
+            self.spawn_t = self.rng.r(1.0, 1.8);
+            self.spawn_flutter_bug(w);
+        }
+        let mut i = 0;
+        while i < self.flutter.len() {
+            let mut b = self.flutter[i];
+            b.life -= dt; b.phase += dt * if b.rare { 2.6 } else { 1.8 };
+            let ox = (b.phase * 0.9).sin() * 0.95;
+            let oz = (b.phase * 0.75 + 1.1).cos() * 0.95;
+            b.p[0] = b.home[0] + ox;
+            b.p[2] = b.home[2] + oz;
+            b.ground = w.height(b.p[0], b.p[2]);
+            b.p[1] = b.ground + 0.62 + (b.phase * 2.2).sin().abs() * 0.45;
+            let near = len2(b.p[0] - self.pos[0], b.p[2] - self.pos[2]) < 0.78;
+            if near {
+                self.flutter.remove(i);
+                self.combo += 1; self.best_combo = self.best_combo.max(self.combo); self.caught += 1;
+                let mult = (1 + self.combo / 4).min(4) as i32;
+                let base = if b.rare { 4 } else { 2 };
+                self.last_gain = base * mult; self.score += self.last_gain;
+                self.last_item = if b.rare { 12 } else { 10 + (self.caught % 2) as i32 };
+                self.events |= EV_BUTTERFLY | EV_CAUGHT | if b.rare { EV_GOLD } else { 0 };
+                self.hop(3.4); self.sq_v -= 3.0; self.wob = 0.6;
+                for _ in 0..10 { self.spawn(P_SPARK, b.p, [self.rng.r(-1.0, 1.0), self.rng.r(0.6, 1.8), self.rng.r(-1.0, 1.0)], 0.85, 0.09, b.col); }
+                continue;
+            }
+            if b.life <= 0.0 {
+                self.flutter.remove(i);
+                self.combo = 0;
+                continue;
+            }
+            self.flutter[i] = b; i += 1;
+        }
+        if self.play_t <= 0.0 { self.play_t = 0.0; self.finish_play(); }
+    }
+
+    /// Pond Fishing: 5 cozy casts at the meadow pond. Wait for the splash & tap to reel in!
+    fn start_fish(&mut self, w: &World) {
+        if self.mode == Mode::Sleep || self.mode == Mode::ToBed { self.events |= EV_WOKE; }
+        self.clear_play(); self.reset_play();
+        self.play = Play::Fish;
+        self.pos = w.fish_stand; self.vel = [0.0; 3]; self.speed = 0.0;
+        let to_w = sub(w.fish_water, w.fish_stand);
+        self.yaw = to_w[0].atan2(to_w[2]);
+        self.reset_feet(w);
+        self.body_h = self.stand(); self.body_hv = 0.0; self.hop_y = 0.0; self.hop_v = 0.0;
+        self.has_target = false; self.set_mode(Mode::Idle, 1.0e3);
+        self.look_target = w.fish_water;
+        self.cam_yaw = self.yaw + PI + 0.42; self.cam_pitch = 0.36; self.cam_dist = 6.6; self.cam_idle = 0.0;
+        self.begin_fish_round(w);
+    }
+    fn begin_fish_round(&mut self, w: &World) {
+        self.fish_round += 1; self.fish_phase = 0; self.fish_t = 0.0;
+        self.fish_wait = self.rng.r(2.0, 4.2);
+        self.fish_window = 1.25;
+        self.fish_nibble = self.rng.r(0.8, 1.6);
+        self.bobber = Some(w.fish_water);
+        self.splash(w.fish_water, 0.65);
+        self.events |= EV_FISH_CAST;
+        self.hop(2.2);
+    }
+    fn fish_tap(&mut self, w: &World) {
+        match self.fish_phase {
+            1 => { // Caught on bite!
+                let react = self.fish_t;
+                let perfect = react < 0.42;
+                self.combo += 1; self.best_combo = self.best_combo.max(self.combo); self.caught += 1;
+                let pts = if perfect { 35 } else { 20 } + (self.combo as i32 * 5).min(20);
+                self.last_gain = pts; self.score += pts;
+                let r = self.rng.f();
+                self.last_item = if perfect && r < 0.35 { 18 } else if r < 0.35 { 14 } else if r < 0.65 { 15 } else if r < 0.88 { 16 } else { 17 };
+                self.events |= EV_FISH_CAUGHT | if perfect { EV_GOLD } else { 0 };
+                self.fish_phase = 2; self.fish_t = 1.85;
+                self.bobber = None;
+                self.splash(w.fish_water, 1.35);
+                self.hop(4.4); self.sq_v -= 4.0; self.wob = 0.8; self.surprise = 0.8;
+                let c = self.body_center();
+                for _ in 0..12 { self.spawn(P_SPARK, add(c, [0.0, 0.35, 0.0]), [self.rng.r(-1.0, 1.0), self.rng.r(1.0, 2.2), self.rng.r(-1.0, 1.0)], 0.9, 0.1, [0.45, 0.88, 1.0]); }
+                self.spawn(P_HEART, add(c, [0.0, 0.55, 0.0]), [0.0, 0.7, 0.0], 1.5, 0.15, [1.0, 0.45, 0.65]);
+            }
+            0 => { // Too early!
+                self.combo = 0; self.last_gain = 0;
+                self.events |= EV_FISH_MISS;
+                self.fish_phase = 3; self.fish_t = 1.35;
+                self.bobber = None; self.splash(w.fish_water, 0.5); self.wob = 0.4;
+            }
+            _ => {}
+        }
+    }
+    fn fish_step(&mut self, w: &World, dt: f32) {
+        self.fish_t += dt;
+        match self.fish_phase {
+            0 => {
+                if let Some(mut bp) = self.bobber {
+                    bp[1] = w.pond_level + (self.t * 3.5).sin() * 0.025;
+                    self.bobber = Some(bp);
+                }
+                self.fish_nibble -= dt;
+                if self.fish_nibble <= 0.0 && self.fish_t < self.fish_wait - 0.45 {
+                    self.fish_nibble = self.rng.r(1.1, 1.8);
+                    self.splash(w.fish_water, 0.35);
+                    self.events |= EV_FISH_NIBBLE;
+                }
+                if self.fish_t >= self.fish_wait {
+                    self.fish_phase = 1; self.fish_t = 0.0;
+                    self.splash(w.fish_water, 1.2);
+                    self.events |= EV_FISH_BITE;
+                    self.surprise = 1.0; self.sq_v -= 2.5;
+                }
+            }
+            1 => {
+                if let Some(mut bp) = self.bobber {
+                    bp[1] = w.pond_level - 0.12 + (self.t * 28.0).sin() * 0.04;
+                    self.bobber = Some(bp);
+                }
+                if self.fish_t >= self.fish_window {
+                    self.combo = 0; self.last_gain = 0;
+                    self.events |= EV_FISH_MISS;
+                    self.fish_phase = 3; self.fish_t = 1.35;
+                    self.bobber = None;
+                }
+            }
+            _ => {
+                self.fish_t -= dt * 2.0; // fish_t counts down in phases 2 and 3 (compensating += dt above)
+                if self.fish_t <= 0.0 {
+                    if self.fish_round >= FISH_ROUNDS { self.finish_play(); } else { self.begin_fish_round(w); }
+                }
+            }
+        }
+    }
+
+    // ---------- cozy island foraging & digging ----------
+    fn spawn_forage(&mut self, w: &World) {
+        if self.forage.len() >= 6 { return; }
+        for _ in 0..32 {
+            let a = self.rng.r(0.0, TAU); let d = self.rng.r(2.8, 15.0);
+            let (x, z) = (self.pos[0] + a.cos() * d, self.pos[2] + a.sin() * d);
+            if !w.walkable(x, z) { continue; }
+            if self.forage.iter().any(|f| len2(f.p[0] - x, f.p[2] - z) < 2.2) { continue; }
+            let h = w.height(x, z);
+            let r = self.rng.f();
+            let (mesh_kind, item_id) = if r < 0.20 {
+                (4u32, 19 + self.rng.i(3) as i32) // buried treasure mound -> rare treasures 19..=21
+            } else if h < 1.15 {
+                (0u32, 1 + self.rng.i(2) as i32) // seashell / pearl
+            } else if r < 0.48 {
+                (1u32, 3 + self.rng.i(2) as i32) // glowing shroom / mooncap
+            } else if r < 0.74 {
+                (2u32, 5 + self.rng.i(2) as i32) // star clover / sun petal
+            } else {
+                (3u32, 7 + self.rng.i(3) as i32) // golden acorn / pine amber / rainbow pebble
+            };
+            let spin = self.rng.r(0.0, TAU);
+            self.forage.push(ForageSpot { p: [x, h, z], mesh_kind, item_id, spin, age: 0.0 });
+            return;
+        }
+    }
+    fn collect_forage(&mut self, f: ForageSpot) {
+        self.last_item = f.item_id;
+        let dig = f.mesh_kind == 4;
+        self.events |= if dig { EV_DIG } else { EV_FORAGE };
+        self.hop(if dig { 3.8 } else { 2.8 });
+        self.sq_v -= 3.5; self.wob = 0.65; self.happy_eyes = 1.0;
+        let col = if dig { [1.0, 0.85, 0.28] } else { [0.6, 0.98, 0.82] };
+        for _ in 0..10 {
+            self.spawn(P_SPARK, add(f.p, [0.0, 0.18, 0.0]), [self.rng.r(-1.0, 1.0), self.rng.r(0.8, 2.0), self.rng.r(-1.0, 1.0)], 0.9, 0.09, col);
+        }
+    }
+    fn forage_step(&mut self, w: &World, dt: f32) {
+        if self.play != Play::None { return; }
+        self.forage_t -= dt;
+        if self.forage_t <= 0.0 {
+            self.forage_t = self.rng.r(10.0, 18.0);
+            self.spawn_forage(w);
+        }
+        let mut i = 0;
+        while i < self.forage.len() {
+            self.forage[i].age += dt;
+            let fp = self.forage[i].p;
+            if self.mode != Mode::Sleep && len2(fp[0] - self.pos[0], fp[2] - self.pos[2]) < 0.72 {
+                let f = self.forage.remove(i);
+                self.collect_forage(f);
+                continue;
+            }
+            if self.forage[i].age > 240.0 {
+                self.forage.remove(i);
+                continue;
+            }
+            i += 1;
+        }
+    }
+
     /// Hide and Seek: Bubble hides behind a bush or rock while the player counts, then the player looks around the
     /// island and taps him. Quicker finds score more; wrong guesses cost a little. Three rounds.
     fn start_seek(&mut self, w: &World) {
@@ -578,7 +931,7 @@ impl Game {
         self.reset_feet(w);
         self.body_h = self.stand(); self.body_hv = 0.0; self.hop_y = 0.0; self.hop_v = 0.0;
         self.look_target = add(self.arena, [0.0, 0.5, 0.0]);
-        self.next_hint = 11.0;
+        self.next_hint = 7.5;
     }
     fn pick_hide(&mut self, w: &World, prev: V3) -> V3 {
         let eye = [self.cam.eye[0], self.cam.eye[2]];
@@ -628,13 +981,18 @@ impl Game {
             1 => {
                 self.seek_t += dt;
                 self.has_target = false;
+                // compute how closely the camera is looking toward Bubble (0..1) for audible giggle warmth!
+                let cf = norm(sub(self.cam.at, self.cam.eye));
+                let tb = norm(sub(self.body_center(), self.cam.eye));
+                self.hint_proximity = sat((dot(cf, tb) - 0.35) / 0.62);
                 // giggles give him away after a while, then little hops
                 if self.seek_t > self.next_hint {
-                    self.next_hint = self.seek_t + if self.seek_t > 25.0 { 2.5 } else { 4.0 };
+                    self.next_hint = self.seek_t + if self.seek_t > 22.0 { 2.4 } else { 3.8 };
                     let c = self.body_center();
                     for k in 0..2 { self.spawn(P_NOTE, add(c, [0.1 * k as f32, 0.45, 0.0]), [self.rng.r(-0.2, 0.2), 0.55, self.rng.r(-0.2, 0.2)], 1.8, 0.13, [1.0, 0.85, 0.4]); }
                     self.wob = 0.5; self.sq_v -= 2.0;
-                    if self.seek_t > 25.0 { self.hop(3.2); }
+                    self.events |= EV_GIGGLE;
+                    if self.seek_t > 22.0 { self.hop(3.2); }
                 }
                 if self.seek_t > SEEK_GIVE_UP { self.found(Some(5)); }
             }
@@ -658,8 +1016,29 @@ impl Game {
         let dt = dt.min(0.05);
         self.t += dt;
         if let Some(tc) = self.touch.as_mut() { tc.t += dt; }
+        if self.spin_t > 0.0 {
+            self.spin_t = (self.spin_t - dt).max(0.0);
+            self.yaw += TAU * 1.45 * dt;
+        }
+        if self.sing_t > 0.0 {
+            self.sing_t = (self.sing_t - dt).max(0.0);
+            self.sing_note_t -= dt;
+            if self.sing_note_t <= 0.0 {
+                self.sing_note_t = 0.32;
+                let c = self.body_center();
+                let col = [[1.0, 0.82, 0.38], [1.0, 0.58, 0.82], [0.55, 0.88, 1.0]][self.rng.i(3)];
+                self.spawn(P_NOTE, add(c, [self.rng.r(-0.18, 0.18), 0.48, 0.0]), [self.rng.r(-0.22, 0.22), 0.65, self.rng.r(-0.22, 0.22)], 1.6, 0.14, col);
+                self.sq_v -= 1.4;
+            }
+        }
         self.think(w, dt);
-        match self.play { Play::Rush => self.rush_step(w, dt), Play::Seek => self.seek_step(w, dt), Play::None => {} }
+        match self.play {
+            Play::Rush => self.rush_step(w, dt),
+            Play::Seek => self.seek_step(w, dt),
+            Play::Flutter => self.flutter_step(w, dt),
+            Play::Fish => self.fish_step(w, dt),
+            Play::None => self.forage_step(w, dt),
+        }
         self.walk(w, dt);
         self.springs(w, dt);
         self.face(dt);
@@ -810,7 +1189,10 @@ impl Game {
                         let kick = add(add(mul(dir, power), mul(side, self.rng.r(-1.2, 1.2))), [0.0, self.rng.r(1.0, 3.0) * power / 4.2, 0.0]);
                         if let Some(b) = self.ball.as_mut() { b.1 = kick; b.3 = 0.0; }
                         self.kicks += 1; self.sq_v -= 3.0; self.wob = 0.6;
-                        if !self.solo_ball { self.events |= EV_PLAYED; }
+                        if !self.solo_ball {
+                            self.rally += 1;
+                            self.events |= EV_PLAYED | EV_RALLY;
+                        }
                         self.hop(2.4);
                         if self.kicks >= self.kick_goal { self.set_mode(Mode::Hop, 1.4); }
                     }
@@ -917,7 +1299,7 @@ impl Game {
 
     fn walk(&mut self, w: &World, dt: f32) {
         let sleepy = self.energy < 0.25;
-        let base = if self.play == Play::Rush { 2.7 } else if self.mode == Mode::Romp { 3.3 } else if self.mode == Mode::Ball { 2.1 } else if self.mode == Mode::Food { 1.5 } else if sleepy { 0.55 } else { 0.95 };
+        let base = (if self.play == Play::Rush || self.play == Play::Flutter { 2.75 } else if self.mode == Mode::Romp { 3.3 } else if self.mode == Mode::Ball { 2.1 } else if self.mode == Mode::Food { 1.5 } else if sleepy { 0.55 } else { 0.95 }) * self.speed_mult.clamp(0.85, 1.45);
         let mut want = [0.0f32; 3];
         if self.has_target {
             let to = [self.target[0] - self.pos[0], 0.0, self.target[2] - self.pos[2]];
@@ -1177,7 +1559,7 @@ impl Game {
         let mut sad = sat((0.32 - low) / 0.25);
         if self.mode == Mode::Sleep || self.pet_t > 0.0 || happy > 0.0 || self.play != Play::None || eager > 0.0 { sad = 0.0; }
         self.sad += (sad - self.sad) * damp(2.5, dt);
-        let mo = if self.chew > 0.5 { 0.0 } else if self.mode == Mode::Eat { let k = 1.7 - self.mode_t; if k < 0.6 { sstep(0.0, 0.3, k) } else { 0.25 * (k * 18.0).sin().abs() * sstep(1.7, 1.2, k) } }
+        let mo = if self.chew > 0.5 { 0.0 } else if self.sing_t > 0.0 { 0.28 + 0.35 * (self.t * 14.0).sin().abs() } else if self.mode == Mode::Eat { let k = 1.7 - self.mode_t; if k < 0.6 { sstep(0.0, 0.3, k) } else { 0.25 * (k * 18.0).sin().abs() * sstep(1.7, 1.2, k) } }
             else if (self.mode == Mode::Ball || self.mode == Mode::Romp) && self.speed > 1.0 { 0.45 } else if self.surprise > 0.3 { 0.5 } else if self.mode == Mode::Hop { 0.35 } else { 0.0 };
         self.mouth_open += (mo - self.mouth_open) * damp(10.0, dt);
         let sm = if found || self.celebrate_t > 0.0 { 1.0 } else { 0.25 + 0.75 * self.happiness - 0.5 * sat(0.3 - self.hunger) * 3.0 - 0.6 * self.sour };
@@ -1313,6 +1695,20 @@ impl Game {
                     c.p = add(c.p, mul(c.v, dt));
                 }
             }
+        }
+        // Cozy particles for built island landmarks
+        let dm = self.decor_mask;
+        if (dm & 1) != 0 && self.rng.chance(dt * 4.5) {
+            let p = add(w.campfire_pos, [self.rng.r(-0.18, 0.18), 0.42, self.rng.r(-0.18, 0.18)]);
+            self.spawn(P_SPARK, p, [self.rng.r(-0.18, 0.18), self.rng.r(0.75, 1.45), self.rng.r(-0.18, 0.18)], self.rng.r(0.8, 1.5), 0.055, [1.0, 0.62, 0.18]);
+        }
+        if (dm & 8) != 0 && self.rng.chance(dt * 2.2) {
+            let p = add(w.arch_pos, [self.rng.r(-1.1, 1.1), self.rng.r(1.6, 2.2), self.rng.r(-0.4, 0.4)]);
+            self.spawn(P_PETAL, p, [self.rng.r(-0.25, 0.25), -0.35, self.rng.r(-0.25, 0.25)], 2.4, 0.075, [1.0, 0.72, 0.84]);
+        }
+        if (dm & 32) != 0 && self.rng.chance(dt * 0.75) {
+            let p = add(w.chimes_pos, [self.rng.r(-0.35, 0.35), 1.15, self.rng.r(-0.2, 0.2)]);
+            self.spawn(P_NOTE, p, [self.rng.r(-0.12, 0.12), 0.45, self.rng.r(-0.12, 0.12)], 2.0, 0.11, [1.0, 0.86, 0.42]);
         }
         let _ = day;
     }

@@ -10,7 +10,10 @@ pub const SEA: f32 = 0.0;
 
 /// prop meshes, in a fixed order the renderer builds them in
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mk { Oak, Pine, Birch, Bush, BerryBush, Rock, FlatRock, Flower(u32), Mushroom(bool), Reeds, Lily(bool), Log, Fern, Nest, Berry, Ball, Cave }
+pub enum Mk {
+    Oak, Pine, Birch, Bush, BerryBush, Rock, FlatRock, Flower(u32), Mushroom(bool), Reeds, Lily(bool), Log, Fern, Nest, Berry, Ball, Cave,
+    Campfire, Lantern, Dock, Arch, Canopy, Chimes, Forage(u32), Bobber,
+}
 pub struct MeshDef { pub kind: Mk, pub variant: u32, pub casts: bool }
 pub fn mesh_defs() -> Vec<MeshDef> {
     let mut v = vec![];
@@ -24,6 +27,10 @@ pub fn mesh_defs() -> Vec<MeshDef> {
     add(Mk::Berry, 3, false); add(Mk::Ball, 1, false);
     // added last so every other mesh keeps its index (and the seed it is built from)
     add(Mk::Cave, 1, true);
+    add(Mk::Campfire, 1, true); add(Mk::Lantern, 1, true); add(Mk::Dock, 1, true);
+    add(Mk::Arch, 1, true); add(Mk::Canopy, 1, true); add(Mk::Chimes, 1, true);
+    for k in 0..5 { add(Mk::Forage(k), 1, false); }
+    add(Mk::Bobber, 1, false);
     v
 }
 pub fn mesh_index(kind: Mk, variant: u32) -> usize {
@@ -52,6 +59,13 @@ pub struct World {
     /// his home is a little cave instead of the nest (a setting); the cave stands over the nest's spot with its
     /// doorway facing the pond
     pub cave: bool, pub cave_door: V3,
+    /// scenic buildable landmark & fishing spots (computed deterministically without altering existing prop RNG)
+    pub campfire_pos: V3,
+    pub lantern_spots: Vec<(V3, f32)>,
+    pub dock_pos: V3, pub dock_yaw: f32,
+    pub arch_pos: V3, pub arch_yaw: f32,
+    pub chimes_pos: V3, pub chimes_yaw: f32,
+    pub fish_stand: V3, pub fish_water: V3,
 }
 
 /// the cave: inner and outer wall radius, half the doorway's angle, and the doorway's height
@@ -133,7 +147,16 @@ impl World {
             h[k] = src[k] * 0.5 + (src[k - 1] + src[k + 1] + src[k - N] + src[k + N]) * 0.125;
         } }
 
-        let mut w = World { seed, h, grass: vec![0.0; N * N], pond_c, pond_r, pond_level, nest: [0.0; 3], spawn: [0.0; 3], obstacles: vec![], insts: mesh_defs().iter().map(|_| vec![]).collect(), berry_bushes: vec![], hides: vec![], patches: vec![], cave: false, cave_door: [0.0, 0.0, 1.0] };
+        let mut w = World {
+            seed, h, grass: vec![0.0; N * N], pond_c, pond_r, pond_level, nest: [0.0; 3], spawn: [0.0; 3],
+            obstacles: vec![], insts: mesh_defs().iter().map(|_| vec![]).collect(), berry_bushes: vec![], hides: vec![], patches: vec![],
+            cave: false, cave_door: [0.0, 0.0, 1.0],
+            campfire_pos: [0.0; 3], lantern_spots: vec![],
+            dock_pos: [0.0; 3], dock_yaw: 0.0,
+            arch_pos: [0.0; 3], arch_yaw: 0.0,
+            chimes_pos: [0.0; 3], chimes_yaw: 0.0,
+            fish_stand: [0.0; 3], fish_water: [0.0; 3],
+        };
         w.nest = [nest_xz[0], w.height(nest_xz[0], nest_xz[1]), nest_xz[1]];
         let sp = [nest_xz[0] + (pond_c[0] - nest_xz[0]) * 0.3, nest_xz[1] + (pond_c[1] - nest_xz[1]) * 0.3];
         w.spawn = [sp[0], w.height(sp[0], sp[1]), sp[1]];
@@ -584,6 +607,70 @@ impl World {
         let n = self.nest;
         let (ci, cj) = (to_grid(n[0]).round() as i32, to_grid(n[2]).round() as i32);
         for dj in -4..=4 { for di in -4..=4 { let k = idx((ci + di) as usize, (cj + dj) as usize); self.grass[k] *= sstep(0.6, 1.4, len2(di as f32 * CELL, dj as f32 * CELL)); } }
+
+        // Deterministic scenic spots for buildable cozy landmarks & Pond Fishing (uses zero draws from `rng`).
+        let to_pond = norm([pc[0] - nest[0], 0.0, pc[1] - nest[2]]);
+        let p_side = [-to_pond[2], 0.0, to_pond[0]];
+        let pick_clear = |base_x: f32, base_z: f32| -> V3 {
+            for r in [0.0f32, 0.8, 1.6, 2.4] {
+                for k in 0..8 {
+                    let a = k as f32 * TAU / 8.0;
+                    let (x, z) = (base_x + a.cos() * r, base_z + a.sin() * r);
+                    if self.ground_ok(x, z) && self.clear(x, z, 0.6) && len2(x - nest[0], z - nest[2]) > 2.2 {
+                        return [x, self.height(x, z), z];
+                    }
+                }
+            }
+            [base_x, self.height(base_x, base_z), base_z]
+        };
+        let cf_x = nest[0] + to_pond[0] * 3.1 + p_side[0] * 2.2;
+        let cf_z = nest[2] + to_pond[2] * 3.1 + p_side[2] * 2.2;
+        let campfire_pos = pick_clear(cf_x, cf_z);
+
+        let arch_mid_x = nest[0] + to_pond[0] * 3.6;
+        let arch_mid_z = nest[2] + to_pond[2] * 3.6;
+        let arch_pos = pick_clear(arch_mid_x, arch_mid_z);
+
+        let ch_x = nest[0] + to_pond[0] * 2.4 - p_side[0] * 2.6;
+        let ch_z = nest[2] + to_pond[2] * 2.4 - p_side[2] * 2.6;
+        let chimes_pos = pick_clear(ch_x, ch_z);
+
+        // 4 garden lanterns flanking the nest-to-pond path
+        let dist_np = len2(pc[0] - nest[0], pc[1] - nest[2]);
+        let path_len = (dist_np - pr - 2.0).max(3.0);
+        let mut lantern_spots = Vec::with_capacity(4);
+        for k in 0..4 {
+            let f = 0.22 + k as f32 * 0.21;
+            let side_s = if k % 2 == 0 { 1.45 } else { -1.45 };
+            let lx = nest[0] + to_pond[0] * path_len * f + p_side[0] * side_s;
+            let lz = nest[2] + to_pond[2] * path_len * f + p_side[2] * side_s;
+            let lp = pick_clear(lx, lz);
+            let lyaw = (-p_side[0] * side_s.signum()).atan2(-p_side[2] * side_s.signum());
+            lantern_spots.push((lp, lyaw));
+        }
+        self.campfire_pos = campfire_pos;
+        self.arch_pos = arch_pos;
+        self.arch_yaw = to_pond[0].atan2(to_pond[2]);
+        self.chimes_pos = chimes_pos;
+        self.chimes_yaw = (-p_side[0]).atan2(-p_side[2]);
+        self.lantern_spots = lantern_spots;
+
+        // Pond dock & fishing spot: walk along to_pond from nest to pond edge
+        let mut bank_d = (dist_np - pr).max(1.5);
+        while bank_d < dist_np - 0.5 && self.height(nest[0] + to_pond[0] * bank_d, nest[2] + to_pond[2] * bank_d) > self.pond_level + 0.08 {
+            bank_d += 0.25;
+        }
+        let dock_x = nest[0] + to_pond[0] * (bank_d - 0.6);
+        let dock_z = nest[2] + to_pond[2] * (bank_d - 0.6);
+        self.dock_pos = [dock_x, self.pond_level - 0.02, dock_z];
+        self.dock_yaw = to_pond[0].atan2(to_pond[2]);
+
+        let stand_x = nest[0] + to_pond[0] * (bank_d - 1.35);
+        let stand_z = nest[2] + to_pond[2] * (bank_d - 1.35);
+        self.fish_stand = [stand_x, self.height(stand_x, stand_z), stand_z];
+        let wat_x = nest[0] + to_pond[0] * (bank_d + 2.5);
+        let wat_z = nest[2] + to_pond[2] * (bank_d + 2.5);
+        self.fish_water = [wat_x, self.pond_level, wat_z];
     }
 
     /// the terrain texture: height, normal x, normal z, grass amount (as f16 RGBA)

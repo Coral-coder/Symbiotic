@@ -167,7 +167,19 @@ pub extern "C" fn sym_engine_is_sleeping(engine: *mut SymEngine) -> i32 {
 #[no_mangle]
 pub extern "C" fn sym_engine_fps(engine: *mut SymEngine) -> f32 { let mut out = 0.0; with(engine, |e| out = e.fps); out }
 #[no_mangle]
-pub extern "C" fn sym_engine_set_accessory(engine: *mut SymEngine, accessory: i32) { with(engine, |e| e.game.accessory = accessory.clamp(0, 5) as u32) }
+pub extern "C" fn sym_engine_set_accessory(engine: *mut SymEngine, accessory: i32) { with(engine, |e| e.game.accessory = accessory.clamp(0, 8) as u32) }
+#[no_mangle]
+pub extern "C" fn sym_engine_set_stats(engine: *mut SymEngine, speed_mult: f32, bounce_mult: f32, charm_mult: f32) {
+    with(engine, |e| {
+        if speed_mult.is_finite() { e.game.speed_mult = speed_mult.clamp(0.8, 1.6); }
+        if bounce_mult.is_finite() { e.game.bounce_mult = bounce_mult.clamp(0.8, 1.6); }
+        if charm_mult.is_finite() { e.game.charm_mult = charm_mult.clamp(0.8, 1.8); }
+    })
+}
+#[no_mangle]
+pub extern "C" fn sym_engine_set_decor(engine: *mut SymEngine, decor_mask: u32) {
+    with(engine, |e| e.game.decor_mask = decor_mask)
+}
 
 /// how grown Bubble is and what care has given him: size (1 = earlier builds), plump, ears, tuft, antenna and tail (0..1),
 /// his pattern (0 none, 1 spots, 2 stripes, 3 clouds, 4 hearts) and how strongly it shows (0..1)
@@ -232,6 +244,7 @@ pub struct SymPlayState {
     pub game: i32, pub score: i32, pub combo: i32, pub best_combo: i32, pub caught: i32,
     pub round: i32, pub rounds: i32, pub phase: i32, pub last_gain: i32,
     pub time_left: f32, pub bubble_x: f32, pub bubble_y: f32, pub bubble_visible: i32,
+    pub last_item: i32, pub rally: i32, pub hint_proximity: f32,
 }
 #[no_mangle]
 pub extern "C" fn sym_engine_play_state(engine: *mut SymEngine, out: *mut SymPlayState) {
@@ -240,13 +253,124 @@ pub extern "C" fn sym_engine_play_state(engine: *mut SymEngine, out: *mut SymPla
         let g = &e.game;
         let head = math::add(g.body_center(), [0.0, 0.5, 0.0]);
         let (x, y, vis) = g.to_screen(head);
-        let time_left = match g.play { game::Play::Rush => g.play_t, game::Play::Seek => g.seek_t, game::Play::None => 0.0 };
+        let (game_id, round, rounds, phase, time_left) = match g.play {
+            game::Play::None => (0, 0, 0, 0, 0.0),
+            game::Play::Rush => (1, 0, 0, 0, g.play_t),
+            game::Play::Seek => (2, g.seek_round as i32, game::SEEK_ROUNDS as i32, g.seek_phase as i32, g.seek_t),
+            game::Play::Flutter => (3, 0, 0, 0, g.play_t),
+            game::Play::Fish => (4, g.fish_round as i32, game::FISH_ROUNDS as i32, g.fish_phase as i32, g.fish_t),
+        };
         let s = SymPlayState {
-            game: match g.play { game::Play::None => 0, game::Play::Rush => 1, game::Play::Seek => 2 },
+            game: game_id,
             score: g.score, combo: g.combo as i32, best_combo: g.best_combo as i32, caught: g.caught as i32,
-            round: g.seek_round as i32, rounds: game::SEEK_ROUNDS as i32, phase: g.seek_phase as i32, last_gain: g.last_gain,
+            round, rounds, phase, last_gain: g.last_gain,
             time_left, bubble_x: x, bubble_y: y, bubble_visible: vis as i32,
+            last_item: g.last_item, rally: g.rally as i32, hint_proximity: g.hint_proximity,
         };
         unsafe { out.write(s) };
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Rng;
+    use crate::meshes::{self, MeshB};
+    use crate::world::{mesh_defs, Mk};
+
+    #[test]
+    fn all_wgsl_shaders_parse_validate_and_compile_to_metal() {
+        let common = include_str!("../shaders/common.wgsl");
+        let shaders: [(&str, &str, bool); 8] = [
+            ("terrain", include_str!("../shaders/terrain.wgsl"), true),
+            ("grass", include_str!("../shaders/grass.wgsl"), true),
+            ("props", include_str!("../shaders/props.wgsl"), true),
+            ("water", include_str!("../shaders/water.wgsl"), true),
+            ("sky", include_str!("../shaders/sky.wgsl"), true),
+            ("bubble", include_str!("../shaders/bubble.wgsl"), true),
+            ("particles", include_str!("../shaders/particles.wgsl"), true),
+            ("post", include_str!("../shaders/post.wgsl"), false),
+        ];
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        let msl_opts = naga::back::msl::Options {
+            lang_version: (2, 4),
+            ..Default::default()
+        };
+        let msl_pipe = naga::back::msl::PipelineOptions::default();
+        for (name, src, with_common) in shaders {
+            let full = if with_common { format!("{}\n{}", common, src) } else { src.to_string() };
+            let module = naga::front::wgsl::parse_str(&full)
+                .unwrap_or_else(|e| panic!("WGSL parse failed in {name}.wgsl:\n{}", e.emit_to_string(&full)));
+            let info = validator.validate(&module)
+                .unwrap_or_else(|e| panic!("WGSL validation failed in {name}.wgsl:\n{}", e.emit_to_string(&full)));
+            let mut overrides = naga::back::PipelineConstants::default();
+            if name == "grass" {
+                overrides.insert("RING".into(), 0.0);
+                overrides.insert("GN".into(), 192.0);
+                overrides.insert("SEG".into(), 3.0);
+            }
+            let (module, info) = naga::back::pipeline_constants::process_overrides(
+                &module, &info, None, &overrides,
+            ).unwrap_or_else(|e| panic!("Override resolution failed in {name}.wgsl: {e}"));
+            let (msl, _) = naga::back::msl::write_string(&module, &info, &msl_opts, &msl_pipe)
+                .unwrap_or_else(|e| panic!("Metal MSL codegen failed in {name}.wgsl: {e}"));
+            assert!(!msl.is_empty(), "empty MSL output for {name}.wgsl");
+        }
+    }
+
+    #[test]
+    fn all_procedural_meshes_build_without_panic() {
+        for (k, def) in mesh_defs().iter().enumerate() {
+            let mut m = MeshB::new();
+            let mut rng = Rng::new(42 * 31 + k as u64 * 7919 + 17);
+            match def.kind {
+                Mk::Oak => meshes::oak(&mut m, &mut rng, if def.variant == 0 { 1.45 } else { 1.0 }),
+                Mk::Pine => meshes::pine(&mut m, &mut rng),
+                Mk::Birch => meshes::birch(&mut m, &mut rng),
+                Mk::Bush => meshes::bush(&mut m, &mut rng, None),
+                Mk::BerryBush => meshes::bush(&mut m, &mut rng, Some([0.55, 0.03, 0.1])),
+                Mk::Rock => meshes::rock(&mut m, &mut rng, 1.0),
+                Mk::FlatRock => meshes::rock(&mut m, &mut rng, 0.45),
+                Mk::Flower(f) => meshes::flower(&mut m, &mut rng, f),
+                Mk::Mushroom(red) => meshes::mushroom(&mut m, &mut rng, red),
+                Mk::Reeds => meshes::reeds(&mut m, &mut rng),
+                Mk::Lily(b) => meshes::lily(&mut m, &mut rng, b),
+                Mk::Log => meshes::log(&mut m, &mut rng),
+                Mk::Fern => meshes::fern(&mut m, &mut rng),
+                Mk::Nest => meshes::nest(&mut m, &mut rng),
+                Mk::Berry => meshes::berry(&mut m, def.variant),
+                Mk::Ball => meshes::ball(&mut m),
+                Mk::Cave => meshes::cave(&mut m, &mut rng),
+                Mk::Campfire => meshes::campfire(&mut m, &mut rng),
+                Mk::Lantern => meshes::lantern(&mut m, &mut rng),
+                Mk::Dock => meshes::dock(&mut m, &mut rng),
+                Mk::Arch => meshes::arch(&mut m, &mut rng),
+                Mk::Canopy => meshes::canopy(&mut m, &mut rng),
+                Mk::Chimes => meshes::chimes(&mut m, &mut rng),
+                Mk::Forage(fk) => meshes::forage(&mut m, &mut rng, fk),
+                Mk::Bobber => meshes::bobber(&mut m),
+            }
+            assert!(!m.v.is_empty(), "empty vertices for {:?}", def.kind);
+            assert!(!m.i.is_empty(), "empty indices for {:?}", def.kind);
+            assert_eq!(m.i.len() % 3, 0);
+            let gv = m.gpu();
+            assert_eq!(gv.len(), m.v.len());
+        }
+    }
+
+    #[test]
+    fn world_and_new_gameplay_loops_run_cleanly() {
+        let w = World::new(12345, 0);
+        let mut g = Game::new(&w, 0.5);
+        g.decor_mask = 0x3f;
+        for action in [11, 12, 13, 14, 15, 2, 9, 7, 10, 7, 6, 7, 5, 7] {
+            g.action(&w, action);
+            for _ in 0..20 { g.step(&w, 1.0 / 60.0); }
+        }
+        assert!(g.pos[0].is_finite() && g.pos[1].is_finite() && g.pos[2].is_finite());
+    }
+}
+

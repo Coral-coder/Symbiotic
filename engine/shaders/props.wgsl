@@ -111,6 +111,13 @@ fn place(i: VI) -> vec3f {
       alb *= .55 + .7 * ss(.25, .7, groove);
       ao = .75 + .25 * ss(0., 1.2, i.lp.y);
     }
+    case 8u: {
+      let pulse = .85 + .15 * sin(g.cam.w * 4.5 + p.x * 1.7 + p.z * 2.3);
+      let boost = (1.6 + 1.8 * g.sun_col.w) * pulse;
+      var ec = alb * i.tint * boost;
+      ec = haze(ec, p);
+      return vec4f(ec, 1.);
+    }
     default: {}
   }
   var sh = 1.;

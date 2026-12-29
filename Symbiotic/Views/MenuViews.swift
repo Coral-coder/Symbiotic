@@ -14,56 +14,62 @@ struct MainMenuView: View {
     @State private var appear = false
 
     var body: some View {
-        ZStack {
-            PortalBackground()
-                .ignoresSafeArea()
+        GeometryReader { geo in
+            let compact = geo.size.height < 640
+            ZStack {
+                PortalBackground()
+                    .ignoresSafeArea()
 
-            VStack(spacing: 46) {
-                Spacer()
-                VStack(spacing: 10) {
-                    Image(systemName: "leaf.fill")
-                        .font(.system(size: 64))
-                        .foregroundStyle(MenuColors.green)
-                        .shadow(color: MenuColors.green.opacity(0.8), radius: 20)
-                        .scaleEffect(appear ? 1.0 : 0.5)
-                        .rotationEffect(.degrees(appear ? 0 : -45))
-                    Text("Symbiotic")
-                        .font(.system(size: 54, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                        .shadow(color: MenuColors.blue.opacity(0.8), radius: 25)
-                        .offset(y: appear ? 0 : 20)
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: compact ? 24 : 46) {
+                        Spacer(minLength: compact ? 12 : 24)
+                        VStack(spacing: compact ? 6 : 10) {
+                            Image(systemName: "leaf.fill")
+                                .font(.system(size: compact ? 48 : 64))
+                                .foregroundStyle(MenuColors.green)
+                                .shadow(color: MenuColors.green.opacity(0.8), radius: 20)
+                                .scaleEffect(appear ? 1.0 : 0.5)
+                                .rotationEffect(.degrees(appear ? 0 : -45))
+                            Text("Symbiotic")
+                                .font(.system(size: compact ? 42 : 54, weight: .black, design: .rounded))
+                                .foregroundStyle(.white)
+                                .shadow(color: MenuColors.blue.opacity(0.8), radius: 25)
+                                .offset(y: appear ? 0 : 20)
+                                .opacity(appear ? 1 : 0)
+                            if let name, hasCreature {
+                                Text("\(name) is waiting for you")
+                                    .font(.system(.subheadline, design: .rounded, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.75))
+                                    .opacity(appear ? 1 : 0)
+                            }
+                        }
+
+                        VStack(spacing: compact ? 14 : 20) {
+                            if hasCreature {
+                                MenuButton(text: "Enter Habitat", color: MenuColors.green, action: onPlay)
+                                    .offset(y: appear ? 0 : 40).opacity(appear ? 1 : 0)
+                            }
+                            MenuButton(text: hasCreature ? "Adopt New Creature" : "Adopt First Creature", color: MenuColors.pink, action: onAdopt)
+                                .offset(y: appear ? 0 : 60).opacity(appear ? 1 : 0)
+                            if hasCreature {
+                                MenuButton(text: "Regenerate World", color: MenuColors.blue, action: onRegenerate)
+                                    .offset(y: appear ? 0 : 80).opacity(appear ? 1 : 0)
+                            }
+                        }
+                        Spacer(minLength: compact ? 12 : 24)
+                        Button(action: onSettings) {
+                            Label("Settings", systemImage: "gearshape.fill")
+                                .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .padding(.horizontal, 18).padding(.vertical, 10)
+                                .background(.ultraThinMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                         .opacity(appear ? 1 : 0)
-                    if let name, hasCreature {
-                        Text("\(name) is waiting for you")
-                            .font(.system(.subheadline, design: .rounded, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.75))
-                            .opacity(appear ? 1 : 0)
+                        .padding(.bottom, 12)
                     }
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
                 }
-
-                VStack(spacing: 20) {
-                    if hasCreature {
-                        MenuButton(text: "Enter Habitat", color: MenuColors.green, action: onPlay)
-                            .offset(y: appear ? 0 : 40).opacity(appear ? 1 : 0)
-                    }
-                    MenuButton(text: hasCreature ? "Adopt New Creature" : "Adopt First Creature", color: MenuColors.pink, action: onAdopt)
-                        .offset(y: appear ? 0 : 60).opacity(appear ? 1 : 0)
-                    if hasCreature {
-                        MenuButton(text: "Regenerate World", color: MenuColors.blue, action: onRegenerate)
-                            .offset(y: appear ? 0 : 80).opacity(appear ? 1 : 0)
-                    }
-                }
-                Spacer()
-                Button(action: onSettings) {
-                    Label("Settings", systemImage: "gearshape.fill")
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 18).padding(.vertical, 10)
-                        .background(.ultraThinMaterial, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .opacity(appear ? 1 : 0)
-                .padding(.bottom, 12)
             }
         }
         .onAppear {
@@ -92,7 +98,7 @@ struct MenuButton: View {
         } label: {
             Text(text)
                 .font(.title3.bold())
-                .frame(width: 280, height: 66)
+                .frame(width: 280, height: 62)
                 .background(color.opacity(0.7))
                 .background(.ultraThinMaterial)
                 .foregroundStyle(.white)
@@ -142,23 +148,25 @@ struct ThoughtBubble: View {
     let text: String
 
     var body: some View {
-        VStack(spacing: 4) {
-            Text(text)
-                .font(.system(.footnote, design: .rounded, weight: .medium))
-                .italic()
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .padding(.horizontal, 16).padding(.vertical, 11)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.5), lineWidth: 1))
-            HStack(spacing: 0) {
-                Circle().fill(.ultraThinMaterial).frame(width: 12, height: 12)
-                Circle().fill(.ultraThinMaterial).frame(width: 7, height: 7).offset(x: 6, y: 10)
+        GeometryReader { geo in
+            VStack(spacing: 4) {
+                Text(text)
+                    .font(.system(.footnote, design: .rounded, weight: .medium))
+                    .italic()
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .padding(.horizontal, 16).padding(.vertical, 11)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.5), lineWidth: 1))
+                HStack(spacing: 0) {
+                    Circle().fill(.ultraThinMaterial).frame(width: 12, height: 12)
+                    Circle().fill(.ultraThinMaterial).frame(width: 7, height: 7).offset(x: 6, y: 10)
+                }
             }
+            .frame(maxWidth: min(290, geo.size.width - 48))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .offset(y: -min(90, max(54, geo.size.height * 0.12)))
         }
-        .frame(maxWidth: 290)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .offset(y: -90)
         .allowsHitTesting(false)
         .accessibilityLabel("Thinking: \(text)")
     }
@@ -176,6 +184,12 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Audio") {
+                    Toggle("Cute sounds & music", isOn: Binding(
+                        get: { !model.isMuted },
+                        set: { model.setMuted(!$0) }
+                    ))
+                }
                 Section {
                     Toggle("News in his thoughts", isOn: $newsThoughts)
                     Toggle("Filter distressing news", isOn: $filterBadNews)
