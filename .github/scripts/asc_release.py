@@ -414,6 +414,27 @@ def ensure_availability_all(client: ASCClient, app_id: str):
     # Exclude mainland China (CHN): Apple requires separate China game licensing &
     # web-only China compliance forms (SECURITYASF395E / AIGENERATEFD1DE) when CHN is enabled.
     excluded = {"CHN"}
+    st, res = client.call("GET", f"/v1/apps/{app_id}/appAvailabilityV2", allow_error=True)
+    if st == 200 and res.get("data"):
+        avail_id = res["data"]["id"]
+        next_url = f"/v2/appAvailabilities/{avail_id}/territoryAvailabilities?include=territory&limit=200"
+        patched = 0
+        while next_url:
+            _, ta_res = client.call("GET", next_url)
+            for ta in ta_res.get("data") or []:
+                tid = (((ta.get("relationships") or {}).get("territory") or {}).get("data") or {}).get("id")
+                is_avail = (ta.get("attributes") or {}).get("available")
+                if tid in excluded and is_avail:
+                    client.call(
+                        "PATCH",
+                        f"/v1/territoryAvailabilities/{ta['id']}",
+                        {"data": {"type": "territoryAvailabilities", "id": ta["id"], "attributes": {"available": False}}},
+                    )
+                    patched += 1
+            next_url = (ta_res.get("links") or {}).get("next")
+        print(f"App availability already configured (patched {patched} excluded territories: {sorted(excluded)}).")
+        return
+
     territories = []
     next_url = "/v1/territories?limit=200"
     while next_url:
